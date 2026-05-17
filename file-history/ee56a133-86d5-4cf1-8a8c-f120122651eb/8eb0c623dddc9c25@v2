@@ -1,0 +1,42 @@
+import { useEventMedia } from '../../../../hooks/api/useMedia';
+import { Event, Media } from '../../../../types';
+import { MediaItem } from '../LiveSlideshow';
+import { DigitalAlbumCard } from './components/DigitalAlbumCard';
+import { PhotoWallCard } from './components/PhotoWallCard';
+
+interface OverviewTabProps {
+  event: Event;
+}
+
+function toMediaItem(m: Media): MediaItem {
+  return {
+    id: m.id,
+    type: m.type === 'image' ? 'image' : m.type === 'video' ? 'video' : 'text',
+    url: m.r2_url || undefined,
+    content: m.content ?? undefined,
+    author: m.display_name || 'Khách mời',
+    timestamp: new Date(m.uploaded_at),
+  };
+}
+
+export function OverviewTab({ event }: OverviewTabProps) {
+  // Fetch first page of approved media — shared by both cards (1 API call)
+  const { data: mediaData } = useEventMedia(event.id, { moderation_status: 'approved' });
+  const allMedia: Media[] = mediaData?.pages[0]?.media ?? [];
+
+  // MobilePreview grid: image-only URLs, max 6
+  const photoUrls = allMedia
+    .filter(m => m.mime_type.startsWith('image/'))
+    .slice(0, 6)
+    .map(m => m.r2_url);
+
+  // LiveSlideshow: all media types, max 10
+  const mediaItems: MediaItem[] = allMedia.slice(0, 10).map(toMediaItem);
+
+  return (
+    <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+      <DigitalAlbumCard event={event} photoUrls={photoUrls} />
+      <PhotoWallCard event={event} mediaItems={mediaItems} />
+    </div>
+  );
+}

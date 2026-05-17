@@ -1,0 +1,327 @@
+import React from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { Plus, X, Upload, Check } from 'lucide-react';
+import { cn } from '../../../../utils';
+import { CoverTabLanding } from './cover-tab-landing';
+import { CoverTabBackground } from './cover-tab-background';
+import { PRESET_CATEGORIES } from './cover-preset-grid';
+
+// ─── Preset images ────────────────────────────────────────────────────────────
+
+export const LANDING_PRESETS = [
+  'https://images.unsplash.com/photo-1519741497674-611481863552?w=800',
+  'https://images.unsplash.com/photo-1511795409834-ef04bbd61622?w=800',
+  'https://images.unsplash.com/photo-1530103043960-ef38714abb15?w=800',
+  'https://images.unsplash.com/photo-1492684223066-81342ee5ff30?w=800',
+  'https://images.unsplash.com/photo-1504196606672-aef5c9cefc92?w=800',
+] as const;
+
+export const BACKGROUND_PRESETS = [
+  'https://images.unsplash.com/photo-1519741497674-611481863552?w=800',
+  'https://images.unsplash.com/photo-1511795409834-ef04bbd61622?w=800',
+  'https://images.unsplash.com/photo-1530103043960-ef38714abb15?w=800',
+  'https://images.unsplash.com/photo-1492684223066-81342ee5ff30?w=800',
+  'https://images.unsplash.com/photo-1504196606672-aef5c9cefc92?w=800',
+  'https://images.unsplash.com/photo-1513273362808-15f455099a49?w=800',
+  'https://images.unsplash.com/photo-1469334031218-e382a71b716b?w=800',
+  'https://images.unsplash.com/photo-1517457373958-b7bdd458ad20?w=800',
+  'https://images.unsplash.com/photo-1515934751635-c81c6bc9a2d8?w=800',
+  'https://images.unsplash.com/photo-1519225421980-715cb0215aed?w=800',
+  'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=800',
+  'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=800',
+  'https://images.unsplash.com/photo-1510076857177-7470076d4098?w=800',
+  'https://images.unsplash.com/photo-1516280440614-37939bbacd81?w=800',
+  'https://images.unsplash.com/photo-1518134453840-8e933443f115?w=800',
+] as const;
+
+// ─── Props ────────────────────────────────────────────────────────────────────
+
+export interface CoverImagePickerProps {
+  landingImage: string;
+  backgroundImages: string[];
+  onLandingChange: (url: string) => void;
+  onBackgroundsChange: (urls: string[]) => void;
+  onUpload: (file: File) => Promise<string>;
+  /** Modal mode — triggered by camera icon click */
+  isOpen?: boolean;
+  onClose?: () => void;
+}
+
+type Tab = 'landing' | 'background';
+
+// ─── Component ────────────────────────────────────────────────────────────────
+
+export function CoverImagePicker({
+  landingImage, backgroundImages,
+  onLandingChange, onBackgroundsChange, onUpload,
+  isOpen, onClose,
+}: CoverImagePickerProps) {
+  const [activeTab, setActiveTab] = React.useState<Tab>('landing');
+  const [uploadedImages, setUploadedImages] = React.useState<string[]>([]);
+  const [isUploading, setIsUploading] = React.useState(false);
+  const [activeCategory, setActiveCategory] = React.useState<string>('featured');
+  const fileRef = React.useRef<HTMLInputElement>(null);
+
+  // Current presets based on active tab
+  const presets = activeTab === 'landing'
+    ? (LANDING_PRESETS as unknown as string[])
+    : (BACKGROUND_PRESETS as unknown as string[]);
+
+  // Selected URLs for current tab
+  const selectedUrls = activeTab === 'landing' ? [landingImage] : backgroundImages;
+
+  const handleFile = React.useCallback(async (file: File) => {
+    if (!file) return;
+    setIsUploading(true);
+    try {
+      const url = await onUpload(file);
+      setUploadedImages(prev => [url, ...prev]);
+      // Auto-select uploaded image for current tab
+      if (activeTab === 'landing') {
+        onLandingChange(url);
+      } else {
+        onBackgroundsChange([...backgroundImages, url]);
+      }
+    } finally {
+      setIsUploading(false);
+    }
+  }, [onUpload, activeTab, backgroundImages, onLandingChange, onBackgroundsChange]);
+
+  const handleFileChange = React.useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) handleFile(file);
+    e.target.value = '';
+  }, [handleFile]);
+
+  const handleDrop = React.useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    const file = e.dataTransfer.files?.[0];
+    if (file && file.type.startsWith('image/')) handleFile(file);
+  }, [handleFile]);
+
+  // Handle image selection based on current tab mode
+  const handleSelect = (url: string) => {
+    if (activeTab === 'landing') {
+      onLandingChange(url);
+    } else {
+      if (backgroundImages.includes(url)) {
+        onBackgroundsChange(backgroundImages.filter(u => u !== url));
+      } else {
+        onBackgroundsChange([...backgroundImages, url]);
+      }
+    }
+  };
+
+  const isSelected = (url: string) => selectedUrls.includes(url);
+
+  // ── INLINE MODE — compact, for desktop sidebar ─────────────────────────────
+  const inlineContent = (
+    <div className="bg-cream-100 rounded-2xl p-4 space-y-3">
+      {/* Tab nav */}
+      <div className="grid grid-cols-2 border-b border-cream-200">
+        {(['landing', 'background'] as const).map(tab => (
+          <button key={tab} onClick={() => setActiveTab(tab)}
+            className={cn(
+              'py-2.5 text-[11px] font-black uppercase tracking-widest transition-all',
+              activeTab === tab
+                ? 'text-orange-500 border-b-2 border-orange-500 -mb-px'
+                : 'text-warm-400 hover:text-warm-700',
+            )}>
+            {tab === 'landing' ? 'Landing' : 'Background'}
+          </button>
+        ))}
+      </div>
+
+      {/* Upload button */}
+      <button onClick={() => fileRef.current?.click()} disabled={isUploading}
+        className={cn(
+          'w-full h-10 rounded-pill border-2 border-dashed border-cream-200',
+          'flex items-center justify-center gap-2 text-warm-500',
+          'hover:border-orange-400/60 hover:bg-orange-50/40 hover:text-orange-500',
+          'transition-all active:scale-95 disabled:opacity-50',
+        )}>
+        <Plus className="w-4 h-4" strokeWidth={2} />
+        <span className="text-[11px] font-bold uppercase tracking-widest">Tải lên</span>
+        <input ref={fileRef} type="file" accept="image/*" onChange={handleFileChange} className="hidden" />
+      </button>
+
+      {/* Tab content */}
+      <div className="min-h-[240px]">
+        <AnimatePresence mode="wait">
+          {activeTab === 'landing' && (
+            <motion.div key="landing" initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 8 }} transition={{ duration: 0.15 }}>
+              <CoverTabLanding landingImage={landingImage} uploadedImages={uploadedImages} onLandingChange={onLandingChange} />
+            </motion.div>
+          )}
+          {activeTab === 'background' && (
+            <motion.div key="background" initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -8 }} transition={{ duration: 0.15 }}>
+              <CoverTabBackground backgroundImages={backgroundImages} uploadedImages={uploadedImages} onBackgroundsChange={onBackgroundsChange} />
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </div>
+  );
+
+  // ── MODAL MODE — full-featured, like Luma "Choose Image" ───────────────────
+  if (isOpen !== undefined && onClose) {
+    return (
+      <AnimatePresence>
+        {isOpen && (
+          // Fixed container — không dùng background ở đây
+          <div className="fixed inset-0 z-50">
+
+            {/* Backdrop — trên desktop chỉ phủ phần trái, để cột preview bên phải (310px) sáng */}
+            <motion.div
+              className="absolute inset-0 lg:right-[326px]"
+              style={{ background: 'rgba(0,0,0,0.5)' }}
+              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+              onClick={onClose}
+            />
+
+            {/* Modal wrapper — căn giữa trong vùng không bị backdrop che */}
+            <div className="absolute inset-0 lg:right-[326px] flex items-center justify-center p-4 pointer-events-none">
+
+            {/* Modal panel — pointer-events-auto để click hoạt động */}
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 16 }}
+              transition={{ duration: 0.25, ease: 'easeOut' }}
+              className="relative w-full max-w-3xl h-[85vh] flex flex-col
+                         bg-white rounded-2xl shadow-2xl overflow-hidden pointer-events-auto"
+            >
+              {/* ── Modal Header: title + tabs + close ── */}
+              <div className="shrink-0 border-b border-cream-200">
+                <div className="flex items-center justify-between px-6 pt-4 pb-0">
+                  <h2 className="text-[15px] font-black text-warm-900">Chọn ảnh bìa</h2>
+                  <button onClick={onClose}
+                    className="w-8 h-8 rounded-full hover:bg-cream-100 flex items-center
+                               justify-center text-warm-400 hover:text-warm-900 transition-all">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                {/* Tab bar */}
+                <div className="flex px-6 mt-3">
+                  {(['landing', 'background'] as const).map(tab => (
+                    <button key={tab} onClick={() => setActiveTab(tab)}
+                      className={cn(
+                        'pb-3 px-1 mr-6 text-[13px] font-bold transition-all border-b-2',
+                        activeTab === tab
+                          ? 'text-orange-500 border-orange-500'
+                          : 'text-warm-400 border-transparent hover:text-warm-700',
+                      )}>
+                      {tab === 'landing' ? '🖼 Landing' : '🎨 Background'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* ── Upload Zone ── */}
+              <div className="shrink-0 px-6 py-4 border-b border-cream-100">
+                <div
+                  onDrop={handleDrop}
+                  onDragOver={e => e.preventDefault()}
+                  onClick={() => fileRef.current?.click()}
+                  className={cn(
+                    'rounded-2xl border-2 border-dashed border-cream-200 bg-cream-50/60 cursor-pointer',
+                    'hover:border-orange-400/60 hover:bg-orange-50/30 transition-all',
+                    'flex flex-col items-center justify-center gap-2 py-6',
+                    isUploading && 'opacity-60 pointer-events-none',
+                  )}>
+                  <Upload className="w-7 h-7 text-warm-400" strokeWidth={1.5} />
+                  <div className="text-center">
+                    <p className="text-[14px] font-bold text-warm-700">
+                      {isUploading ? 'Đang tải lên...' : 'Kéo thả hoặc click để tải lên.'}
+                    </p>
+                    <p className="text-[12px] text-warm-400 mt-0.5">
+                      Hoặc chọn ảnh mẫu bên dưới. JPG, PNG, WebP.
+                    </p>
+                  </div>
+
+                  {/* Uploaded thumbnails strip */}
+                  {uploadedImages.length > 0 && (
+                    <div className="flex gap-2 mt-1 flex-wrap justify-center" onClick={e => e.stopPropagation()}>
+                      {uploadedImages.map(url => (
+                        <button key={url} onClick={() => handleSelect(url)}
+                          className={cn(
+                            'w-12 h-16 rounded-lg overflow-hidden border-2 shrink-0 transition-all',
+                            isSelected(url) ? 'border-orange-500' : 'border-cream-200 hover:border-orange-300',
+                          )}>
+                          <img src={url} className="w-full h-full object-cover" referrerPolicy="no-referrer" alt="" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <input ref={fileRef} type="file" accept="image/*" onChange={handleFileChange} className="hidden" />
+                </div>
+              </div>
+
+              {/* ── 2-Column: Category sidebar + Image grid ── */}
+              <div className="flex-1 flex overflow-hidden">
+
+                {/* Category sidebar */}
+                <div className="w-44 shrink-0 border-r border-cream-200 overflow-y-auto hide-scrollbar bg-cream-50 p-3 flex flex-col gap-1">
+                  {PRESET_CATEGORIES.map(cat => (
+                    <button key={cat.id} onClick={() => setActiveCategory(cat.id)}
+                      className={cn(
+                        'w-full text-left px-3 py-2.5 rounded-xl text-[12px] font-bold transition-all',
+                        activeCategory === cat.id
+                          ? 'bg-white text-warm-900 shadow-sm border border-cream-200'
+                          : 'text-warm-500 hover:text-warm-900 hover:bg-cream-100',
+                      )}>
+                      {cat.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Image grid — 5 cột, hình vuông nhỏ */}
+                <div className="flex-1 overflow-y-auto hide-scrollbar p-4">
+                  <div className="grid grid-cols-5 gap-2">
+                    {presets.map(url => {
+                      const selected = isSelected(url);
+                      return (
+                        <button key={url} onClick={() => handleSelect(url)}
+                          className={cn(
+                            'relative aspect-square rounded-lg overflow-hidden border-2 transition-all active:scale-[0.96]',
+                            selected
+                              ? 'border-orange-500 shadow-[0_0_0_2px_rgba(255,107,53,0.2)]'
+                              : 'border-transparent hover:border-cream-300',
+                          )}>
+                          <img src={url} loading="lazy"
+                            className="w-full h-full object-cover"
+                            referrerPolicy="no-referrer" alt="" />
+
+                          {/* Check badge */}
+                          <div className={cn(
+                            'absolute top-2 right-2 w-6 h-6 rounded-full flex items-center justify-center transition-all shadow-sm',
+                            selected ? 'bg-orange-500 scale-100 opacity-100' : 'scale-0 opacity-0',
+                          )}>
+                            <Check className="w-3.5 h-3.5 text-white" strokeWidth={3} />
+                          </div>
+
+                          {/* Multi-select badge for background tab */}
+                          {activeTab === 'background' && !selected && (
+                            <div className="absolute top-2 right-2 w-6 h-6 rounded-full border-2 border-white/80
+                                            bg-black/20 opacity-0 group-hover:opacity-100 transition-all" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+            </div>{/* end modal wrapper */}
+          </div>
+        )}
+      </AnimatePresence>
+    );
+  }
+
+  // ── Inline mode (desktop sidebar) ─────────────────────────────────────────
+  return inlineContent;
+}

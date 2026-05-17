@@ -1,0 +1,42 @@
+import React from 'react';
+
+interface LiveSlideshowHeaderProps {
+  eventTitle: string;
+  titleFontFamily?: string;
+}
+
+export const LiveSlideshowHeader: React.FC<LiveSlideshowHeaderProps> = ({
+  eventTitle,
+  titleFontFamily,
+}) => {
+  return (
+    <div className="relative z-40 w-full bg-black/80 backdrop-blur-md border-b border-white/10 p-4 flex items-center justify-between">
+      <div className="flex items-center gap-4">
+        <div className="w-12 h-12 bg-primary rounded-xl flex items-center justify-center shadow-lg">
+          <span className="text-white font-black text-xl">M</span>
+        </div>
+        <div>
+          <h2
+            className="text-white font-bold text-xl tracking-tight"
+            style={titleFontFamily ? { fontFamily: titleFontFamily } : undefined}
+          >
+            {eventTitle}
+          </h2>
+          <div className="flex items-center gap-3 mt-0.5">
+            <div className="flex items-center gap-1.5">
+              <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />
+              <span className="text-[10px] text-white/60 font-bold uppercase tracking-wider">Liveshow đang diễn ra</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-6">
+        <div className="text-right">
+          <p className="text-[10px] text-white/40 font-bold uppercase tracking-widest mb-1">Powered by</p>
+          <p className="text-primary font-black text-lg tracking-tighter">MEMORAIZE</p>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,106 @@
+import React from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { Event } from '../../../../../types';
+import { PLACEHOLDER_IMAGES } from '../../../../../config/external-urls';
+
+interface GuestJoinScreenProps {
+  event: Event;
+  /** Called immediately on button click with empty string (no name collected) */
+  onJoin: (name: string) => void;
+}
+
+/**
+ * Landing screen — full-screen dark bg (#0F0F0F) with animated photo slideshow.
+ * Single "THAM GIA SỰ KIỆN" CTA. No name input.
+ */
+export const GuestJoinScreen: React.FC<GuestJoinScreenProps> = ({ event, onJoin }) => {
+  const [currentBgIndex, setCurrentBgIndex] = React.useState(0);
+
+  const backgrounds =
+    event.settings?.album_backgrounds?.length
+      ? event.settings.album_backgrounds
+      : [event.cover_image_url].filter(Boolean) as string[];
+
+  // Crossfade every 4500ms
+  React.useEffect(() => {
+    if (backgrounds.length <= 1) return;
+    const interval = setInterval(() => {
+      setCurrentBgIndex(prev => (prev + 1) % backgrounds.length);
+    }, 4500);
+    return () => clearInterval(interval);
+  }, [backgrounds.length]);
+
+  const currentBg =
+    backgrounds[currentBgIndex] || `${PLACEHOLDER_IMAGES.PICSUM}/seed/join/1920/1080`;
+
+  return (
+    <div className="min-h-screen relative flex flex-col bg-[#0F0F0F] overflow-hidden">
+      {/* Animated background slideshow */}
+      <div className="absolute inset-0 z-0">
+        <AnimatePresence mode="wait">
+          <motion.img
+            key={currentBg}
+            src={currentBg}
+            initial={{ opacity: 0, scale: 1.08 }}
+            animate={{ opacity: 0.55, scale: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 2.5 }}
+            className="w-full h-full object-cover"
+            referrerPolicy="no-referrer"
+            alt=""
+          />
+        </AnimatePresence>
+        {/* Gradient overlay: 0.5/0.3/0.75 per spec */}
+        <div className="absolute inset-0 bg-gradient-to-b from-black/50 via-black/30 to-black/75" />
+      </div>
+
+      {/* Content layer */}
+      <div className="relative z-10 flex-1 flex flex-col p-8 pb-10 max-w-lg mx-auto w-full">
+        {/* Middle: event title + subtitle */}
+        <div className="flex-1 flex flex-col justify-center space-y-8">
+          <motion.div
+            initial={{ opacity: 0, x: -20 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ delay: 0.3 }}
+            className="space-y-6"
+          >
+            {/* Playfair italic 44px desktop / 36px mobile */}
+            <h1 className="text-white text-[2.25rem] md:text-[2.75rem] font-display font-bold italic leading-[1.1] drop-shadow-2xl">
+              {event.title}
+            </h1>
+
+            {event.subtitle && (
+              <p className="text-stone-100 text-base md:text-lg font-medium italic opacity-95 leading-relaxed">
+                &ldquo;{event.subtitle}&rdquo;
+              </p>
+            )}
+          </motion.div>
+
+          <motion.p
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 0.7 }}
+            transition={{ delay: 0.5 }}
+            className="text-stone-300 text-xs font-medium italic tracking-wide"
+          >
+            Hãy tham gia chia sẻ khoảnh khắc!
+          </motion.p>
+        </div>
+
+        {/* Bottom: single CTA button */}
+        <motion.div
+          initial={{ opacity: 0, y: 40 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.6, type: 'spring', damping: 20 }}
+          className="shrink-0"
+        >
+          <button
+            onClick={() => onJoin('')}
+            className="w-full h-[60px] rounded-[30px] bg-orange-500 text-white font-black text-sm uppercase tracking-[0.15em] shadow-[0_16px_32px_rgba(255,107,53,0.4)] active:scale-95 transition-all hover:bg-orange-900"
+          >
+            Tham gia sự kiện
+          </button>
+        </motion.div>
+      </div>
+    </div>
+  );
+};

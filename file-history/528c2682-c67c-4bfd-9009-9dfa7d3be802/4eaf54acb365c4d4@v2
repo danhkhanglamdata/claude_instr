@@ -1,0 +1,42 @@
+import React from 'react';
+import { Link } from 'react-router-dom';
+import { Button } from '../../../../../components/ui/Button';
+import { Play, Image as ImageIcon } from 'lucide-react';
+
+interface LiveEventCardProps {
+  eventId?: string;
+  eventTitle?: string;
+  slug?: string;
+}
+
+export const LiveEventCard: React.FC<LiveEventCardProps> = ({ eventId, eventTitle, slug }) => (
+  <div className="bg-cream-100 rounded-card border border-cream-200 shadow-card p-5 flex flex-col gap-4 h-full">
+    <div className="flex items-center gap-2">
+      <span className="w-2 h-2 rounded-full bg-success animate-pulse" />
+      <h3 className="text-[13px] font-black text-warm-900 uppercase tracking-widest">Đang diễn ra</h3>
+    </div>
+
+    {eventId ? (
+      <>
+        <p className="text-[17px] font-black text-warm-900 line-clamp-2">{eventTitle}</p>
+        <div className="flex flex-col gap-2 mt-auto">
+          <Link to={`/events/${eventId}/liveshow`}>
+            <Button size="sm" className="w-full rounded-pill" leftIcon={<Play className="w-3.5 h-3.5" />}>
+              Mở Liveshow
+            </Button>
+          </Link>
+          <Link to={`/events/${eventId}?tab=album`}>
+            <Button size="sm" variant="ghost" className="w-full rounded-pill" leftIcon={<ImageIcon className="w-3.5 h-3.5" />}>
+              Xem ảnh
+            </Button>
+          </Link>
+        </div>
+      </>
+    ) : (
+      <div className="flex-1 flex flex-col items-center justify-center gap-2 py-4">
+        <span className="text-3xl">📅</span>
+        <p className="text-[13px] text-warm-600 text-center">Chưa có sự kiện nào đang diễn ra</p>
+      </div>
+    )}
+  </div>
+);

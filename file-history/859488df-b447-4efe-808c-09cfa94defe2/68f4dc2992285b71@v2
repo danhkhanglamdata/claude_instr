@@ -1,0 +1,63 @@
+# Design System Brand Audit Fix — Plan
+
+## Overview
+Fix 17 design system violations from `design-260424-2055-design-system-brand-audit.md`. 7 files affected across 3 phases.
+
+## Phases
+
+| Phase | Priority | Status |
+|-------|----------|--------|
+| Phase 1 | CRITICAL + HIGH | `phase-01-critical-high.md` |
+| Phase 2 | MEDIUM | `phase-02-medium.md` |
+| Phase 3 | LOW | `phase-03-low.md` |
+
+---
+
+## Key Changes Summary
+
+### Critical (1 fix — functional bug)
+- **EventLiveshow.tsx**: Remove `mockMedia` from production liveshow
+
+### High (5 fixes — blocking design violations)
+- **EventLiveshow.tsx**: Full-page spinner → skeleton loading
+- **LandingPage.tsx**: `bg-white` page root → `bg-cream-50`
+- **HostLayout.tsx**: sidebar `bg-white` → `bg-cream-100`
+- **EventPublic.tsx**: anonymous modal button `rounded-card` → `rounded-pill`
+- **EventPublic.tsx**: PinScreen `stone-*` → `warm-*` / black palette
+
+### Medium (4 fixes — substantial palette work)
+- **Payment.tsx**: Full stone → warm/cream palette + hardcoded hex
+- **Dashboard.tsx**: Card `bg-white` → `bg-cream-100`
+- **BlogPage.tsx**: Full stone → warm/cream palette
+
+### Low (3 fixes — minor)
+- **DatePicker.tsx**: stone → warm palette
+- **Login/Register.tsx**: `border-stone-100` → `border-cream-200`
+- **LandingPage.tsx**: `rounded-full` → `rounded-pill`
+
+---
+
+## Files to Modify
+1. `src/features/events/pages/host/EventLiveshow.tsx`
+2. `src/features/landing/LandingPage.tsx`
+3. `src/components/layout/HostLayout.tsx`
+4. `src/features/events/pages/guest/EventPublic.tsx`
+5. `src/features/payment/pages/Payment.tsx`
+6. `src/features/events/pages/host/Dashboard.tsx`
+7. `src/features/blog/pages/BlogPage.tsx`
+8. `src/features/auth/pages/Login.tsx`
+9. `src/features/auth/pages/Register.tsx`
+10. `src/features/date/DatePicker.tsx` (verify path via Glob)
+
+---
+
+## Success Criteria
+- [ ] `npm run build` passes with no TypeScript errors
+- [ ] Zero `stone-*` occurrences in modified files (Grep verify)
+- [ ] Zero `bg-white` on page root divs
+- [ ] Zero `rounded-full` on Button components
+- [ ] EventLiveshow receives no `mockMedia`
+
+## Unresolved Questions
+1. Is BlogPage intentionally using a cold-gray "editorial" aesthetic separate from the warm brand? If yes, some stone-* usages there may be intentional — confirm before changing.
+2. Is Payment.tsx intentionally using `stone-*` for a "premium/professional" feel on the pricing page?

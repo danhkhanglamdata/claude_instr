@@ -1,0 +1,437 @@
+import React from 'react';
+import { Download, Play, Trash2, ChevronDown, CheckSquare, Zap, Images, ChevronRight } from 'lucide-react';
+import { useEventMedia, useDeleteMedia } from '../../../../hooks/api/useMedia';
+import { ImageLightbox } from '../../../../components/ui/ImageLightbox';
+import { Button } from '../../../../components/ui/Button';
+import { cn } from '../../../../utils';
+import { Media, Occasion } from '../../../../types';
+import { toast } from 'react-hot-toast';
+import { mediaApi } from '../../../../services/api/media.api';
+import { useAuthStore } from '../../../../store';
+import { Link } from 'react-router-dom';
+import { PLAN_LIMITS, isAtMediaLimit, getRemainingMediaSlots, PlanType } from '../../../../config/plan-limits';
+
+/** Upload limit banner — chỉ hiện khi có giới hạn hữu hạn */
+function UploadLimitBanner({ plan, used, max }: { plan: PlanType; used: number; max: number }) {
+  if (max === -1) return null; // unlimited plan, no banner
+
+  const remaining = max - used;
+  const pct = Math.min((used / max) * 100, 100);
+
+  return (
+    <div className="flex items-center gap-3 rounded-xl bg-gradient-to-r from-orange-50 to-amber-50 border border-orange-200 px-4 py-2">
+      {/* Mini donut */}
+      <div className="relative w-7 h-7 shrink-0">
+        <svg className="w-7 h-7 -rotate-90" viewBox="0 0 36 36">
+          <circle cx="18" cy="18" r="14" fill="none" stroke="#EDE5D0" strokeWidth="5" />
+          <circle cx="18" cy="18" r="14" fill="none" stroke="#FF6B35" strokeWidth="5"
+            strokeDasharray={`${pct * 0.879} 87.9`} strokeLinecap="round" />
+        </svg>
+      </div>
+
+      {/* Text */}
+      <p className="flex-1 text-[12px] text-warm-700">
+        <span className="font-black text-orange-600">{remaining} slot</span> còn trống —
+        <span className="font-semibold"> mời khách tải lên ngay trước khi đầy! 🎉</span>
+      </p>
+
+      {/* CTA */}
+      <Link to="/pricing"
+        className="shrink-0 text-[11px] font-bold text-white bg-orange-500 hover:bg-orange-600 px-3 py-1 rounded-pill transition-colors whitespace-nowrap"
+      >
+        Mở khoá thêm ↗
+      </Link>
+    </div>
+  );
+}
+
+interface PhotosTabProps {
+  eventId: string;
+  occasions?: Occasion[];
+}
+
+/** Skeleton shimmer grid shown while loading */
+function PhotosGridSkeleton() {
+  return (
+    <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
+      {Array.from({ length: 12 }).map((_, i) => (
+        <div key={i} className="aspect-square rounded-card-sm skeleton" />
+      ))}
+    </div>
+  );
+}
+
+/** Empty state when no photos exist */
+function PhotosEmptyState() {
+  return (
+    <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
+      <span className="text-5xl">📸</span>
+      <div>
+        <p className="text-heading-md text-warm-900 font-bold">Chưa có ảnh nào</p>
+        <p className="text-body-md text-warm-600 mt-1">
+          Chia sẻ mã QR để khách bắt đầu gửi ảnh lên nhé!
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** Error state with retry */
+function PhotosErrorState({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
+      <span className="text-5xl">😅</span>
+      <div>
+        <p className="text-heading-md text-warm-900 font-bold">Không tải được ảnh</p>
+        <p className="text-body-md text-warm-600 mt-1">Có lỗi xảy ra khi tải dữ liệu.</p>
+      </div>
+      <Button variant="outline" className="rounded-pill" onClick={onRetry}>
+        Thử lại
+      </Button>
+    </div>
+  );
+}
+
+/** Single photo card with overlay controls */
+function PhotoCard({
+  media,
+  isSelected,
+  onSelect,
+  onDelete,
+  onClick,
+}: {
+  media: Media;
+  isSelected: boolean;
+  onSelect: (id: string) => void;
+  onDelete: (id: string) => void;
+  onClick: () => void;
+}) {
+  const isVideo = media.mime_type.startsWith('video');
+  const isText  = media.mime_type === 'text/plain';
+  const textBgStyle = media.field_values?.find((f: { field_key: string }) => f.field_key === 'bg_style')?.value_text || 'bg-orange-50 text-orange-700';
+
+  return (
+    <div
+      className={cn(
+        'relative aspect-square rounded-card-sm overflow-hidden group cursor-zoom-in border-2 transition-all duration-150',
+        isSelected ? 'border-orange-500 shadow-card' : 'border-transparent'
+      )}
+      onClick={onClick}
+    >
+      {/* Media content */}
+      {isText ? (
+        <div className={cn("w-full h-full flex items-center justify-center p-3 text-center", textBgStyle)}>
+          <p className="text-[10px] font-medium italic leading-relaxed line-clamp-4">
+            "{media.caption}"
+          </p>
+        </div>
+      ) : (
+        <img
+          src={media.r2_url}
+          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
+          alt=""
+          referrerPolicy="no-referrer"
+          loading="lazy"
+        />
+      )}
+
+      {/* Video badge */}
+      {isVideo && (
+        <div className="absolute top-2 left-2 z-10">
+          <div className="w-6 h-6 bg-black/40 backdrop-blur rounded-full flex items-center justify-center border border-white/20">
+            <Play className="w-3 h-3 text-white fill-white ml-0.5" />
+          </div>
+        </div>
+      )}
+
+      {/* Checkbox overlay — top-left */}
+      <button
+        className={cn(
+          'absolute top-2 left-2 z-10 w-5 h-5 rounded-md border-2 flex items-center justify-center transition-all',
+          isSelected
+            ? 'bg-orange-500 border-orange-500'
+            : 'bg-black/30 border-white/60 opacity-0 group-hover:opacity-100',
+          isVideo && 'left-9'
+        )}
+        onClick={(e) => { e.stopPropagation(); onSelect(media.id); }}
+      >
+        {isSelected && <CheckSquare className="w-3 h-3 text-white" />}
+      </button>
+
+
+      {/* Delete button — top-right */}
+      <button
+        className="absolute top-2 right-2 z-10 p-1.5 bg-error/80 backdrop-blur text-white rounded-lg opacity-0 group-hover:opacity-100 transition-opacity hover:bg-error active:scale-95"
+        onClick={(e) => { e.stopPropagation(); onDelete(media.id); }}
+      >
+        <Trash2 className="w-3 h-3" />
+      </button>
+    </div>
+  );
+}
+
+export function PhotosTab({ eventId, occasions = [] }: PhotosTabProps) {
+  const { user } = useAuthStore();
+  const plan = (user?.plan ?? 'free') as keyof typeof PLAN_LIMITS;
+  const planLimit = PLAN_LIMITS[plan];
+  const isMediaLimited = planLimit.maxMediaPerEvent !== -1;
+
+  const [selected, setSelected]         = React.useState<Set<string>>(new Set());
+  const [lightboxOpen, setLightboxOpen] = React.useState(false);
+  const [lightboxIdx, setLightboxIdx]   = React.useState(0);
+  const [isExporting, setIsExporting]   = React.useState(false);
+  const [exportProgress, setExportProgress] = React.useState<string>('');
+  const [selectedOccasion, setSelectedOccasion] = React.useState<string>('all');
+
+  const {
+    data, isLoading, isError, refetch,
+    fetchNextPage, hasNextPage, isFetchingNextPage,
+  } = useEventMedia(eventId, selectedOccasion !== 'all' ? { occasion_id: selectedOccasion } : undefined);
+
+  const deleteMedia = useDeleteMedia(eventId);
+
+  /** Flatten all pages into single Media array */
+  const allMedia: Media[] = React.useMemo(
+    () => data?.pages.flatMap(p => p.media ?? []) ?? [],
+    [data]
+  );
+
+  const toggleSelect = (id: string) => {
+    setSelected(prev => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  };
+
+  const handleDelete = (id: string) => {
+    deleteMedia.mutate(id, {
+      onError: () => toast.error('Ui, xoá chưa được 😅'),
+    });
+  };
+
+  const handleBulkDelete = () => {
+    selected.forEach(id => deleteMedia.mutate(id));
+    setSelected(new Set());
+    toast.success(`Đã xoá ${selected.size} ảnh`);
+  };
+
+  const openLightbox = (media: Media) => {
+    const idx = allMedia.findIndex(m => m.id === media.id);
+    setLightboxIdx(idx >= 0 ? idx : 0);
+    setLightboxOpen(true);
+  };
+
+  /** Tải tất cả — bắt đầu export job, poll status, rồi download */
+  const handleDownloadAll = async () => {
+    if (allMedia.length === 0) {
+      toast.error('Không có ảnh để tải');
+      return;
+    }
+    try {
+      setIsExporting(true);
+      setExportProgress('Đang chuẩn bị...');
+
+      // B1: Gọi API tạo export job
+      const job = await mediaApi.startExport(eventId);
+      setExportProgress('Đang nén ảnh...');
+
+      // B2: Poll cho đến khi xong
+      let attempts = 0;
+      const maxAttempts = 20;
+      let status = 'processing';
+
+      while (attempts < maxAttempts && status === 'processing') {
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        const poll = await mediaApi.pollExportStatus(job.job_id);
+        status = poll.status;
+        attempts++;
+
+        if (status === 'processing') {
+          setExportProgress(`Đang nén... ${Math.min(attempts * 15, 90)}%`);
+        }
+      }
+
+      if (status !== 'ready') {
+        toast.error('Quá trình nén quá lâu, thử lại sau nhé 😅');
+        setIsExporting(false);
+        setExportProgress('');
+        return;
+      }
+
+      // B3: Trigger browser download — use URL from poll response (works on Vercel)
+      const downloadUrl = poll.download_url;
+      const a = document.createElement('a');
+      a.href = downloadUrl;
+      a.download = '';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+
+      setExportProgress('');
+      setIsExporting(false);
+      toast.success('Đã tải về thành công! 🎉');
+
+    } catch {
+      toast.error('Ui, tải không được 😅');
+      setIsExporting(false);
+      setExportProgress('');
+    }
+  };
+
+  // Loading state
+  if (isLoading) {
+    return (
+      <div className="space-y-4">
+        <PhotosGridSkeleton />
+      </div>
+    );
+  }
+
+  // Error state
+  if (isError) {
+    return <PhotosErrorState onRetry={() => refetch()} />;
+  }
+
+  // Empty state
+  if (allMedia.length === 0) {
+    return <PhotosEmptyState />;
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Upload limit banner — chỉ hiện khi plan có giới hạn hữu hạn */}
+      {isMediaLimited && <UploadLimitBanner plan={plan} used={allMedia.length} max={planLimit.maxMediaPerEvent} />}
+
+      {/* Occasion filter — chỉ hiện khi có dịp */}
+      {occasions.length > 0 && (
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          <button
+            onClick={() => setSelectedOccasion('all')}
+            className={cn(
+              'shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-pill text-[12px] font-semibold transition-all border',
+              selectedOccasion === 'all'
+                ? 'bg-orange-500 text-white border-orange-500'
+                : 'bg-cream-50 text-warm-600 border-cream-200 hover:border-orange-200'
+            )}
+          >
+            <Images className="w-3.5 h-3.5" />
+            Tất cả
+          </button>
+          {occasions.map(occ => (
+            <button
+              key={occ.id}
+              onClick={() => setSelectedOccasion(occ.id)}
+              className={cn(
+                'shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-pill text-[12px] font-semibold transition-all border',
+                selectedOccasion === occ.id
+                  ? 'bg-orange-500 text-white border-orange-500'
+                  : 'bg-cream-50 text-warm-600 border-cream-200 hover:border-orange-200'
+              )}
+            >
+              <span>{occ.title}</span>
+              {occ.media_count > 0 && (
+                <span className={cn(
+                  'text-[10px] px-1.5 py-0.5 rounded-full',
+                  selectedOccasion === occ.id ? 'bg-white/20' : 'bg-orange-100 text-orange-700'
+                )}>
+                  {occ.media_count}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Toolbar */}
+      <div className="flex justify-end items-center">
+        <div className="flex items-center gap-2">
+          {isExporting && exportProgress && (
+            <span className="text-[12px] text-orange-600 font-semibold animate-pulse">
+              {exportProgress}
+            </span>
+          )}
+          <Button
+            variant="outline"
+            className="rounded-pill h-9 border-cream-200 text-warm-600 text-[12px]"
+            leftIcon={isExporting ? undefined : <Download className="w-3.5 h-3.5" />}
+            onClick={handleDownloadAll}
+            disabled={isExporting || allMedia.length === 0}
+          >
+            {isExporting ? 'Đang xử lý...' : 'Tải tất cả'}
+          </Button>
+        </div>
+      </div>
+
+      {/* Multi-select toolbar */}
+      {selected.size > 0 && (
+        <div className="flex items-center gap-3 px-4 py-2.5 bg-warm-900 text-white rounded-card-sm">
+          <span className="text-[12px] font-bold flex-1">Đã chọn {selected.size} ảnh</span>
+          <button
+            onClick={() => setSelected(new Set())}
+            className="text-[11px] text-white/70 hover:text-white font-semibold"
+          >
+            Bỏ chọn
+          </button>
+          <Button
+            variant="danger"
+            className="rounded-pill h-8 text-[11px] px-4"
+            onClick={handleBulkDelete}
+          >
+            Xoá đã chọn
+          </Button>
+        </div>
+      )}
+
+      {/* Photo grid */}
+      <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
+        {allMedia.map(media => (
+          <PhotoCard
+            key={media.id}
+            media={media}
+            isSelected={selected.has(media.id)}
+            onSelect={toggleSelect}
+            onDelete={handleDelete}
+            onClick={() => openLightbox(media)}
+          />
+        ))}
+      </div>
+
+      {/* Load more */}
+      {hasNextPage && (
+        <div className="flex justify-center pt-4">
+          <Button
+            variant="outline"
+            className="rounded-pill border-cream-200 text-warm-600"
+            onClick={() => fetchNextPage()}
+            disabled={isFetchingNextPage}
+            leftIcon={isFetchingNextPage ? undefined : <ChevronDown className="w-4 h-4" />}
+          >
+            {isFetchingNextPage ? 'Đang tải...' : 'Tải thêm'}
+          </Button>
+        </div>
+      )}
+
+      {/* Lightbox */}
+      <ImageLightbox
+        isOpen={lightboxOpen}
+        onClose={() => setLightboxOpen(false)}
+        images={allMedia.map(m => ({
+          url: m.r2_url,
+          uploader: m.display_name || 'Khách mời',
+          caption: m.caption,
+          isTextOnly: m.mime_type === 'text/plain',
+          uploadedAt: new Date(m.uploaded_at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'numeric' }),
+          textBgStyle: m.field_values?.find((f: { field_key: string }) => f.field_key === 'bg_style')?.value_text,
+        }))}
+        currentIndex={lightboxIdx}
+        onNavigate={setLightboxIdx}
+        captionLayout="pill-center"
+        onDelete={(idx) => {
+          const media = allMedia[idx];
+          if (media) handleDelete(media.id);
+        }}
+      />
+    </div>
+  );
+}

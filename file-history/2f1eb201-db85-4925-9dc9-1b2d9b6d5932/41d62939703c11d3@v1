@@ -1,0 +1,238 @@
+# Backend Requirements & FE↔BE Alignment
+
+**Last updated:** 2026-05-16
+**Backend location:** `./backend/` (git branch `tuantd`)
+**Source of truth:**
+- API contract: `docs/backend-api-spec.md`
+- DB schema: `docs/db-schema.md`
+- Payment: `docs/payment-sepay-vietqr-spec.md`
+- BE architecture: `project_in4/BACKEND_SPEC.md`
+- BE code standards: `docs/code-standards-backend.md`, `project_in4/BACKEND_SAAS_STANDARDS.md`
+
+---
+
+## 1. OVERVIEW
+
+Backend là Spring Boot 3 (Java 21, Maven), nằm tại `./backend/`. Frontend (React 19 SPA) đã hoàn thành và đang chạy mock fallback. BE phải conform API contract FE đã định nghĩa.
+
+**Quyết định kiến trúc đã chốt (2026-05-16):**
+- URL prefix: `/api/...` (KHÔNG có `/v1/`)
+- Plan model: per-event one-time, 4 tiers (`trial / memory / special_day / moment`)
+- Payment: Sepay + VietQR (KHÔNG dùng MoMo / VNPay)
+- Auth: Email + Google OAuth
+- Coupon: có ở v1
+- Admin app: KHÔNG có ở v1 (config seed Flyway)
+- Guest auth: `X-Session-ID` header (KHÔNG dùng cookie `UPLOAD_TOKEN`)
+
+---
+
+## 2. IMPLEMENTATION STATUS (2026-05-16)
+
+| Module | BE Hiện trạng | Target | Action |
+|---|---|---|---|
+| Auth — login | ✗ login by `username` | login by `email` | Refactor User entity + AuthService |
+| Auth — register | ✓ implemented | ✓ chuẩn email | Update DTO + validation |
+| Auth — JWT + refresh + logout | ✓ implemented | ✓ giữ pattern | Verify với spec |
+| Auth — OTP forgot password | ✓ implemented | ✓ giữ | Verify TTL = 5 min, BCrypt hash |
+| Auth — verify email | ✗ chưa có | ✓ cần | Thêm endpoint + flow |
+| Auth — Google OAuth2 | ✗ chưa có | ✓ cần | Spring Security OAuth2 client + callback |
+| User CRUD | ✓ basic | Refactor | Bỏ `username` field, add `auth_provider`, `google_sub`, `email_verified_at` |
+| Event CRUD | ✗ controller rỗng | ✓ cần đầy đủ | Rebuild Entity + Service + Controller |
+| Occasion CRUD | ✗ EventAlbum entity tồn tại nhưng service rỗng | ✓ rename → Occasion | Rename + add relations + default constraint |
+| Media — presign | ✓ partial | Refactor sang 2-step flow | Add `client_upload_id`, atomic quota |
+| Media — confirm | ✗ chưa có | ✓ cần | New endpoint, idempotent |
+| Media — moderation | ✗ chưa có | ✓ cần | PATCH approve/reject endpoints |
+| Media — text post | ✗ chưa có | ✓ cần | Path qua confirm, type=text |
+| Liveshow SSE | ✗ chưa có | ✓ cần | SseEmitterManager + push events |
+| Plan/Subscription | ✗ PackagePlans entity rỗng | ✓ rebuild | New table với 4 plans seeded |
+| Payment — Sepay | ✗ chưa có | ✓ cần | Create payment + webhook |
+| Coupon | ✗ chưa có | ✓ cần | CRUD seed + validate + redeem |
+| Infrastructure (Redis, R2, Resend, JWT, RateLimit) | ✓ đã setup | ✓ giữ | Verify config |
+| Flyway migration | ✗ chưa có | ✓ cần | Add Flyway, V1-V9 |
+| CORS | ✓ partial | ✓ verify | Whitelist FE origins từ env |
+
+---
+
+## 3. MISMATCHES — MUST FIX BEFORE INTEGRATION
+
+| # | Area | FE expects | BE current | Action | Priority |
+|---|---|---|---|---|---|
+| 1 | URL prefix | `/api/...` | `/api/v1/...` | Đổi tất cả `@RequestMapping` về `/api/...` | P0 |
+| 2 | Login field | `{ email, password }` | `{ username, password }` | LoginRequestDTO + AuthService dùng email | P0 |
+| 3 | User entity | `email` UNIQUE NOT NULL + `full_name VARCHAR(255)` + `plan` derived | `username` UNIQUE + `fullname VARCHAR(20)` + role_id FK | Migration: drop username/role_id, expand fullname, add auth_provider/google_sub/email_verified_at | P0 |
+| 4 | Naming | `occasions` | `event_albums` | Rename entity + table | P0 |
+| 5 | Event entity | shape mới (xem db-schema §4.1) | shape cũ (name/eventDate/address/...) | Rebuild Event entity | P0 |
+| 6 | Media entity | event_id + occasion_id direct + type enum + r2_key | polymorphic entityId/entityType + uploadToken cookie | Rebuild Media entity, bỏ polymorphism | P0 |
+| 7 | Upload flow | 2-step: presign → confirm | 1-step POST /medias/upload | Add MediaController với 2 endpoints | P0 |
+| 8 | Guest session | `X-Session-ID` header | `UPLOAD_TOKEN` cookie | GuestSessionFilter đọc header | P0 |
+| 9 | Plan model | per-event subscription (4 tiers) | không có | New tables: plans, event_subscriptions | P0 |
+| 10 | Payment system | Sepay + VietQR | không có | Implement theo `payment-sepay-vietqr-spec.md` | P1 |
+| 11 | Google OAuth | `/api/auth/oauth2/google` | không có | Spring Security OAuth2 client | P1 |
+| 12 | Coupon | validate + redeem on paid | không có | CouponService | P1 |
+| 13 | SSE live stream | `GET /api/e/:id/liveshow/media/stream` | không có | SseEmitterManager + LiveshowController | P1 |
+| 14 | Moderation | PATCH approve/reject | không có | MediaController endpoints | P2 |
+| 15 | Email verify | `POST /api/auth/verify-email` | không có | AuthService.verifyEmail() | P2 |
+| 16 | Avatar upload | endpoint + return avatar_url | không có | Optional v1, defer nếu chưa cần |
+
+P0 = blocker cho mọi integration. P1 = blocker cho launch (payment + OAuth). P2 = nice-to-have, không block.
+
+---
+
+## 4. CANONICAL DATA MODELS
+
+Đầy đủ tại `docs/db-schema.md`. Tóm tắt:
+
+```text
+User:                { id, email, full_name, avatar_url, auth_provider, email_verified_at,
+                       plan (derived) }
+Event:               { id, host_id, title, subtitle, slug, short_code, event_type,
+                       cover_image_url, status, starts_at, location, is_public,
+                       access_password, qr_scan_count, settings(JSONB),
+                       occasions[], subscription }
+Occasion:            { id, event_id, name, is_default, sort_order, media_count }
+Media:               { id, event_id, occasion_id, type, r2_url, thumbnail_url,
+                       mime_type, file_size_bytes, width, height, duration_seconds,
+                       display_name, content, bg_style, moderation_status,
+                       uploaded_at }
+Plan:                { id, slug, name_vn, price_vnd, max_photos, max_videos,
+                       max_occasions, retention_months, allow_*, sort_order }
+EventSubscription:   { id, event_id, plan_id, payment_id, status, activated_at,
+                       expires_at }
+Payment:             { id, user_id, event_id, plan_id, amount_vnd, discount_amount_vnd,
+                       final_amount_vnd, coupon_id, status, sepay_order_id,
+                       sepay_qr_url, sepay_transaction_id, paid_at, expires_at }
+Coupon:              { id, code, discount_type, discount_value, min_order_vnd,
+                       applicable_plan_id, max_uses, used_count, expires_at, is_active }
+```
+
+---
+
+## 5. INTEGRATION CHECKLIST
+
+Trước khi switch FE từ mock mode sang real BE (`VITE_MOCK_FALLBACK=false`):
+
+### Phase 1 — Foundation (BE refactor)
+- [ ] Flyway added + V1-V9 migrations applied to dev DB
+- [ ] BE entities rebuilt: User (email), Event, Occasion, Media, Plan, Payment, Subscription, Coupon
+- [ ] URL prefix changed to `/api/` everywhere
+- [ ] CORS config với env `CORS_ALLOWED_ORIGINS`
+- [ ] `ddl-auto=validate` (Flyway authoritative)
+
+### Phase 2 — Auth
+- [ ] Login by email (not username)
+- [ ] Register / refresh / logout JWT working
+- [ ] OTP forgot password flow tested
+- [ ] Email verify endpoint
+- [ ] Google OAuth callback → redirect FE `/auth/callback#access_token=...`
+
+### Phase 3 — Event + Occasion + Permissions
+- [ ] Event CRUD fully working
+- [ ] Auto-create default occasion khi tạo event
+- [ ] `GET /api/events/:id/permissions` returns correct quotas
+- [ ] `GET /api/e/:short_code` public resolve
+- [ ] Private event password (BCrypt) verify
+
+### Phase 4 — Media
+- [ ] Presign + confirm flow với `client_upload_id` idempotency
+- [ ] Quota enforcement atomic (SELECT FOR UPDATE)
+- [ ] Text post path
+- [ ] Approve / reject (PATCH)
+- [ ] HEAD R2 verify on confirm
+- [ ] Async thumbnail generation
+
+### Phase 5 — Liveshow SSE
+- [ ] SSE endpoint streams `media.added`, `media.approved`, `media.deleted`, `heartbeat`
+- [ ] FE `useLiveEventMedia` integration test
+
+### Phase 6 — Payment + Coupon
+- [ ] 4 plans seeded
+- [ ] `POST /api/payments` returns valid Sepay QR
+- [ ] Sepay webhook verified + idempotent activation
+- [ ] Coupon validate + redeem on paid
+- [ ] Pending payment cleanup scheduler
+- [ ] Receipt email sent via Resend
+
+### Phase 7 — Polish
+- [ ] Swagger OpenAPI updated
+- [ ] Rate limit configured per endpoint
+- [ ] All P0/P1 mismatches above resolved
+- [ ] FE `VITE_MOCK_FALLBACK=false` + smoke test trên production
+
+---
+
+## 6. FRONTEND SIDE TASKS (sau khi BE done)
+
+Khi BE Phase 1-6 hoàn tất, FE cần:
+
+- [ ] Đổi `VITE_MOCK_FALLBACK=false` mặc định
+- [ ] Update `endpoints.ts` đảm bảo URL khớp `/api/...`
+- [ ] Update `User.plan` type từ `'free' | 'event' | 'business'` → `'trial' | 'memory' | 'special_day' | 'moment'`
+- [ ] Update `EventPermissions` consumer code để dùng `plan_slug`
+- [ ] Update pricing UI hiển thị 4 tier với name_vn
+- [ ] Add Payment modal (QR display + polling) cho upgrade flow
+- [ ] Add Coupon input field trong checkout
+- [ ] Add Google OAuth button → redirect `/api/auth/oauth2/google`
+- [ ] Update PricingTable component với plan_slug mới
+- [ ] Verify upload flow gửi đúng `client_upload_id`
+- [ ] Verify SSE endpoint path matches
+
+---
+
+## 7. SECURITY ALIGNMENT
+
+| Concern | BE responsibility | FE responsibility |
+|---|---|---|
+| Auth | Validate JWT, blacklist on logout, BCrypt password | Store JWT securely (Zustand persist), refresh on 401 |
+| Authorization | `@PreAuthorize` + check `host_id` ownership | UI hide actions user không có quyền |
+| Guest identity | Trust `X-Session-ID` header (chỉ track upload) | Generate UUID, persist `memoraize_guest_sid` localStorage |
+| Private event | BCrypt-compare `X-Event-Password` | Send header khi cần |
+| Upload validation | MIME whitelist, size limit, virus scan (v2) | Client-side validate trước presign (UX) |
+| Webhook | Verify `Authorization: Apikey <secret>` constant-time | N/A |
+| CORS | Whitelist origins | N/A |
+| Rate limit | Bucket4j per endpoint | N/A (BE enforce) |
+
+---
+
+## 8. PERFORMANCE TARGETS
+
+| Metric | Target | Note |
+|---|---|---|
+| P95 latency `GET /api/e/:short_code` | < 100ms | Redis cache 5 min |
+| P95 latency upload presign | < 200ms | Bao gồm atomic quota check |
+| P95 latency confirm | < 500ms | Bao gồm HEAD R2 |
+| SSE event push latency | < 1s | Từ confirm → liveshow nhận |
+| Webhook handle time | < 2s | Sepay timeout 10s |
+| Concurrent SSE per event | 50+ | In-memory, single instance |
+| DB connections | pool size 20 | HikariCP default |
+
+---
+
+## 9. NON-GOALS v1
+
+Theo YAGNI/KISS, các thứ sau **không** làm ở v1:
+
+- ❌ Admin web app (config qua Flyway)
+- ❌ Comment system với threading
+- ❌ Multi-instance SSE (Redis Pub/Sub bridge)
+- ❌ Custom field definitions per event (form-collection)
+- ❌ Export ZIP/PDF background jobs (defer Phase 8)
+- ❌ Co-host invite flow
+- ❌ Original-quality archive add-on
+- ❌ Resumable upload
+- ❌ Subscription prorate / upgrade-discount
+- ❌ Refund API (manual qua banking)
+- ❌ Audit log table
+- ❌ Multi-tenancy / org account
+- ❌ i18n BE messages (UI tiếng Việt do FE)
+
+Có yêu cầu mới → cập nhật doc này + spec liên quan trước khi code.
+
+---
+
+## 10. UNRESOLVED QUESTIONS
+
+1. **Sepay account credentials** — User sẽ cung cấp env vars qua yml file riêng. Spec dùng placeholders.
+2. **R2 public domain** — Dùng `cdn.memoraize.vn` (custom domain) hay raw `*.r2.dev`? Đề xuất custom domain cho production, raw cho dev.
+3. **Refund flow UI** — Có cần user-facing refund request form không, hay chỉ qua support email? V1: support email only.
+4. **Subscription expiry behavior** — Khi `retention_months` hết hạn, gallery vẫn xem được nhưng không upload thêm? Hay lock toàn bộ event? Defer quyết định đến khi pricing test xong.
+5. **Co-host scope** — Plan `moment` có feature `allow_co_host=true` nhưng FE chưa có UI. Bỏ feature này khỏi seed v1 hay giữ nhưng disable trong API? Đề xuất: giữ trong plan table, không expose API endpoint v1.

@@ -1,0 +1,70 @@
+# Phase 2: Add Real API Hook for GuestsTab
+
+## Context Links
+- Audit report: `plans/reports/standards-260424-2055-code-standards-naming-audit.md`
+- Related: Phase 1 must be done first (if it affects shared types)
+
+## Overview
+- **Priority:** P0
+- **Current status:** Pending
+- **Brief description:** GuestsTab.tsx uses hardcoded mock data — needs real `useGuests(eventId)` hook
+
+## Key Insights
+- The comment in GuestsTab.tsx says "Replace with real useGuests(eventId) hook once API endpoint is ready"
+- `endpoints.ts` now exists, so we can add guest-related endpoints
+- Hook must handle 4 states: Loading, Error, Empty, Success
+
+## Requirements
+### Functional
+- Create `useGuests(eventId)` hook in `src/hooks/api/`
+- Wire it into GuestsTab.tsx (replacing mock data)
+- Handle all 4 states properly
+
+### Non-functional
+- Follow `Page → Hook → Service → HTTP Client` architecture
+- Use React Query pattern consistent with other hooks
+
+## Related Code Files
+- **Modify:** `src/hooks/api/useGuests.ts` (create)
+- **Modify:** `src/features/events/components/event-detail/GuestsTab.tsx`
+- **Check:** `src/services/api/endpoints.ts` for guest endpoint
+
+## Implementation Steps
+
+### Step 1: Check existing endpoints
+Read `src/services/api/endpoints.ts` to see if guest endpoint exists.
+
+### Step 2: Create useGuests hook
+Create `src/hooks/api/useGuests.ts` following the pattern of `useOccasionMedia`:
+```typescript
+export function useGuests(eventId: string) {
+  return useQuery({
+    queryKey: ['guests', eventId],
+    queryFn: () => guestApi.getGuests(eventId),
+    enabled: !!eventId,
+  });
+}
+```
+
+### Step 3: Update GuestsTab.tsx
+- Remove mock data array
+- Import and use `useGuests(eventId)` hook
+- Add proper 4-state handling (Skeleton, Error, Empty, Success)
+
+## Todo List
+- [ ] Check existing endpoints for guest API
+- [ ] Create useGuests hook
+- [ ] Update GuestsTab with real API call and 4-states
+- [ ] Run build to verify
+
+## Success Criteria
+- GuestsTab renders real data from API
+- 4 states work: loading skeleton, error with retry, empty state, success with guest list
+- No mock data remaining in GuestsTab
+
+## Risk Assessment
+- **Low** — backend may not have guest endpoint yet; will need fallback or mock removal
+- **Mitigation:** If endpoint doesn't exist, document as blocking issue
+
+## Next Steps
+- Phase 3: File size refactors (can run in parallel after this)

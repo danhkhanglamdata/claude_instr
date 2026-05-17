@@ -1,0 +1,546 @@
+# System Architecture - Memoraize Full-Stack
+
+**Last Updated:** 2026-05-16
+**Current state:** React 19 frontend (feature-complete with mock fallback) + Spring Boot 3 backend (~35% complete, target architecture documented)
+
+**Key decisions (2026-05-16):**
+- URL prefix `/api/...` (no `/v1/`)
+- Per-event plan model, 4 tiers (`trial / memory / special_day / moment`)
+- Payment via Sepay + VietQR
+- No Admin app v1 — config seeded via Flyway
+- Email + Google OAuth auth providers
+
+## Full-Stack Overview
+
+```text
+┌─────────────────────────────────────────────────────────────────┐
+│                        CLIENT LAYER                              │
+├─────────────────────────────────────────────────────────────────┤
+│  Browser (localhost:3000 dev)                                    │
+│    └─ React 19 + Vite 6 SPA                                      │
+│         └─ React Router 7 (public + protected routes)            │
+│         └─ Zustand (auth, client state)                          │
+│         └─ TanStack Query 5 (server-state caching)               │
+│         └─ Tailwind v4 (styling)                                 │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+                    Axios HTTP Client
+                 (Bearer token, X-Session-ID)
+                              │
+              ┌───────────────┴───────────────┐
+              │                               │
+        [MOCK MODE]               [REAL MODE]
+   (MOCK_FALLBACK=true)        (when enabled)
+        axios-mock-adapter          │
+        interceptor data            ↓
+                            ┌─────────────────────┐
+                            │  API Gateway (8080) │
+                            │  /api/* routes      │
+                            └─────────────────────┘
+┌─────────────────────────────────────────────────────────────────┐
+│                      SERVER LAYER (Spring Boot 3)                │
+├─────────────────────────────────────────────────────────────────┤
+│  Controllers (target — current state mostly stub)                │
+│    ├─ AuthController              (login/register/JWT/OTP)       │
+│    ├─ OAuth2Controller            (Google OAuth callback)        │
+│    ├─ UserController              (CRUD me, avatar)              │
+│    ├─ EventController             (CRUD, permissions, QR, stats) │
+│    ├─ OccasionController          (CRUD, media list)             │
+│    ├─ MediaController             (presign/confirm, moderation)  │
+│    ├─ LiveshowController          (SSE stream + snapshot)        │
+│    ├─ PaymentController           (create payment, history)      │
+│    ├─ CouponController            (validate)                     │
+│    └─ SepayWebhookController      (PUBLIC, Apikey verify)        │
+│                                                                  │
+│  Services (business logic, @Transactional)                       │
+│    ├─ AuthService, OAuth2Service, JwtBlacklistService            │
+│    ├─ UserService, MailService (Resend)                          │
+│    ├─ EventService, OccasionService                              │
+│    ├─ MediaService, R2StorageService                             │
+│    ├─ LiveshowService, SseEmitterManager                         │
+│    ├─ PlanService, QuotaService (atomic SELECT FOR UPDATE)       │
+│    ├─ PaymentService, SepayClient                                │
+│    ├─ CouponService                                              │
+│    └─ RateLimitService (Bucket4j)                                │
+│                                                                  │
+│  Security Filters                                                │
+│    ├─ JwtAuthenticationFilter (Bearer token validation)          │
+│    ├─ GuestSessionFilter (X-Session-ID header)                   │
+│    ├─ RateLimitFilter (Bucket4j per endpoint)                    │
+│    └─ CORS (whitelist origins from env)                          │
+│                                                                  │
+│  Scheduler                                                       │
+│    ├─ ExpiredFileCleanupService (orphan R2 files 30 days)        │
+│    ├─ ExpiredPaymentCleanupService (pending payments 30 min)     │
+│    └─ ExpiredSubscriptionCleanupService (retention_months)       │
+│                                                                  │
+│  Migration                                                       │
+│    └─ Flyway forward-only (db/migration/V*.sql)                  │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+       ┌──────────────────────┼──────────────────┬─────────────────┐
+       ▼                      ▼                  ▼                 ▼
+ ┌──────────┐         ┌──────────────┐   ┌─────────────┐   ┌──────────┐
+ │PostgreSQL│         │    Redis     │   │CloudflareR2 │   │  Sepay   │
+ │(primary) │         │ (cache + JWT │   │ (presigned  │   │(VietQR + │
+ │+ Flyway  │         │  blacklist + │   │  PUT, GET   │   │ webhook) │
+ │          │         │  queue)      │   │  via CDN)   │   │          │
+ └──────────┘         └──────────────┘   └─────────────┘   └──────────┘
+                              │                                  │
+                              ▼                                  ▼
+                         ┌──────────┐                      ┌──────────┐
+                         │  Resend  │                      │  Banks   │
+                         │ (email)  │                      │(NAPAS QR)│
+                         └──────────┘                      └──────────┘
+```
+
+## App Entry
+
+`src/main.tsx` creates the TanStack Query client, conditionally starts mocks, and renders the app:
+
+```text
+main.tsx
+  -> ENV check
+  -> optional startMock()
+  -> QueryClientProvider
+  -> ErrorBoundary
+  -> App
+```
+
+Mock startup condition:
+
+```ts
+ENV.USE_MOCK || ENV.MOCK_FALLBACK
+```
+
+`ENV.MOCK_FALLBACK` reads `VITE_MOCK_FALLBACK` env var (fixed 2026-05-15). Default `true` for dev; set `false` to hit real backend.
+
+## Backend Architecture Layers
+
+### Controller Layer
+Entry point for all HTTP requests. Maps routes → Service methods. Validates JWT, applies rate limiting.
+
+```
+POST /api/v1/auth/login
+  ↓
+AuthController.login(LoginRequest)
+  ↓
+AuthService.authenticate()
+```
+
+### Service Layer
+Business logic. Validates data, orchestrates repositories, handles transactions.
+
+```
+AuthService.authenticate(email, password)
+  ├─ Validate input (not null, email format)
+  ├─ Query UserRepository.findByEmail()
+  ├─ Compare password hash
+  ├─ Generate JWT token (JwtTokenProvider)
+  ├─ Cache token metadata in Redis
+  └─ Return AuthResponse { user, access_token }
+```
+
+### Repository Layer
+Database access via Spring Data JPA. Custom queries for complex filters.
+
+```
+UserRepository.findByEmail(String)
+UserRepository.findById(UUID)
+UserRepository.findAll(Pageable)
+EventRepository.findByHostIdAndStatus(UUID, String)
+MediaFileRepository.findByOccasionId(UUID, Pageable)
+```
+
+### Entity/DTO Mapping
+MapStruct converts Entity ↔ DTO (request/response contracts). Entities never exposed directly.
+
+```
+User (Entity)
+  ↓ [MapStruct UserMapper]
+  ↓
+UserResponse (DTO)
+```
+
+### Security Filter Chain
+
+1. **JwtAuthenticationFilter** — Extracts Bearer token, validates signature, loads user principal
+2. **RateLimitFilter** — Checks Bucket4j token bucket per user/endpoint
+3. **CORS Filter** — Allows frontend origin (localhost:3000 dev, production domain)
+4. **Exception Handling** — GlobalExceptionHandler converts Exceptions → StandardErrorResponse
+
+## Frontend Routing
+
+Routes are defined in `src/app/App.tsx`.
+
+Public routes:
+
+- `/`
+- `/login`
+- `/register`
+- `/forgot-password`
+- `/verify-email`
+- `/reset-password`
+- `/auth/callback`
+- `/e/:code`
+- `/pricing`
+- `/blog`
+
+Protected routes:
+
+- `/dashboard`
+- `/events/new`
+- `/events/:id`
+- `/events/:id/setup`
+- `/liveshow/:id`
+
+Protected pages are lazy loaded. The auth guard reads `useAuthStore(state => state.isAuthenticated)` and redirects to `/login` when false.
+
+## Frontend Source Layers
+
+| Layer | Responsibility | Examples |
+|-------|----------------|----------|
+| App | Router, route guard, app shell | `src/app/App.tsx` |
+| Features | Product-specific screens and components | `features/events`, `features/auth` |
+| Components | Shared UI/layout primitives | `components/ui`, `components/layout` |
+| Hooks | React Query and UI hooks | `hooks/api/useEvents.ts`, `hooks/api/useMedia.ts` |
+| Services | Axios API calls and endpoint constants | `services/api/client.ts`, `endpoints.ts` |
+| Store | Client state | `store/index.ts` |
+| Config | Environment and UI constants | `config/env.ts` |
+
+## Backend Source Layers
+
+| Layer | Responsibility | Examples |
+|-------|----------------|----------|
+| Controller | HTTP endpoints, request/response mapping | `AuthController`, `UserController` |
+| Service/Impl | Business logic, transactions, orchestration | `AuthServiceImpl`, `MediaServiceImpl` |
+| Repository | Data access via JPA | `UserRepository`, `EventRepository` |
+| Entity | JPA-mapped domain objects | `User`, `Event`, `MediaFile` |
+| DTO | Request/response contracts with Bean Validation | `LoginRequest`, `UserResponse` |
+| Mapper | Entity ↔ DTO conversion via MapStruct | `UserMapper` |
+| Config | Security, R2, Redis, Email, Async | `SecurityConfig`, `R2Config` |
+| Scheduler | Background jobs | `ExpiredFileCleanupService` (30-day TTL) |
+
+## State Management
+
+### TanStack Query
+
+Used for remote/server-style state:
+
+- Events
+- Event stats
+- Export status
+- Media lists
+- Upload mutations
+- Auth mutations
+
+### Zustand
+
+`src/store/index.ts` contains:
+
+- Auth store with `user`, access/refresh tokens, and `isAuthenticated`.
+- Legacy event store seeded with mock events.
+
+## API Client
+
+`src/services/api/client.ts` is the shared Axios client. It handles:
+
+- `VITE_API_BASE_URL` fallback to `http://localhost:3000`.
+- Bearer access token injection from the auth store.
+- Guest session ID header using `localStorage` key `memoraize_guest_sid`.
+- 401 refresh handling.
+
+Endpoint strings are centralized in `src/services/api/endpoints.ts`.
+
+Implemented service files:
+
+- `auth.api.ts`
+- `event.api.ts`
+- `media.api.ts`
+
+There is currently no `guest.api.ts` service.
+
+## REST Endpoint Contract Used by Frontend
+
+Current source method notes:
+
+| Domain | Method and Path |
+|--------|-----------------|
+| Auth | `POST /api/auth/login`, `POST /api/auth/register`, `POST /api/auth/logout`, `POST /api/auth/refresh` |
+| Auth recovery | `POST /api/auth/verify-email`, `POST /api/auth/forgot-password`, `POST /api/auth/verify-reset-code`, `POST /api/auth/reset-password`, `POST /api/auth/change-password` |
+| OAuth | `GET /api/auth/oauth2/google`, `GET /api/auth/oauth2/google/callback` |
+| Events | `GET /api/events`, `POST /api/events`, `GET /api/events/:id`, `PATCH /api/events/:id`, `DELETE /api/events/:id` |
+| Event meta | `GET /api/events/:id/permissions`, `GET /api/events/:id/stats`, `GET /api/events/:id/qr`, `GET /api/e/:short_code` |
+| Media | `GET /api/events/:eventId/media`, `GET /api/occasions/:occasionId/media`, `DELETE /api/media/:mediaId` |
+| Moderation | `PATCH /api/media/:mediaId/approve`, `PATCH /api/media/:mediaId/reject` |
+| Upload | `POST /api/occasions/:occasionId/upload/presign`, `POST /api/occasions/:occasionId/upload/confirm` (with `client_upload_id` idempotency) |
+| Liveshow | `GET /api/e/:eventId/liveshow`, `GET /api/e/:eventId/liveshow/media/stream` (SSE) |
+| Plans + Payment | `GET /api/plans`, `POST /api/payments`, `GET /api/payments/:id`, `GET /api/payments/history` |
+| Coupon | `POST /api/coupons/validate` |
+| Webhook | `POST /api/webhooks/sepay` (PUBLIC, `Authorization: Apikey <secret>`) |
+
+Full spec: `docs/backend-api-spec.md`.
+
+## Mock Architecture
+
+Mock files:
+
+- `src/services/mock/interceptor.ts`
+- `src/services/mock/events.ts`
+- `src/services/mock/media.ts`
+
+Behavior:
+
+- REST API calls are mocked through `axios-mock-adapter`.
+- Some service/hook flows rely on mock data directly.
+- OAuth is disabled in mock mode.
+- Export download is simulated.
+- Mock mode controlled by `VITE_MOCK_FALLBACK` env var (default true for dev, set false to hit real backend).
+
+## Live Media / SSE
+
+`src/hooks/api/useLiveEventMedia.ts` supports the intended SSE path:
+
+```text
+/api/e/:eventId/liveshow/media/stream
+```
+
+Current behavior:
+
+- In mock fallback, dev mode, or forced mock mode, it returns mock media directly.
+- Otherwise it opens an `EventSource`.
+- On SSE error, it falls back to mock media.
+
+SSE is not mocked by the REST interceptor in the same way as normal Axios endpoints.
+
+## Event Detail Architecture
+
+Current event detail tabs:
+
+- `overview` — OverviewTab orchestrator with DigitalAlbumCard and PhotoWallCard
+- `photos`
+- `settings`
+
+### OverviewTab (Overview Tab Live Previews)
+
+**File:** `src/features/events/components/event-detail/OverviewTab.tsx`
+
+OverviewTab is a thin orchestrator that:
+1. Fetches approved media via `useEventMedia(eventId, { moderation_status: 'approved' })`
+2. Filters to get:
+   - `photoUrls`: image/* URLs only (max 6) for MobilePreview grid
+   - `mediaItems`: all media types (max 10, mapped to MediaItem) for LiveSlideshow
+3. Passes data to two sub-components laid out in a 1-col (mobile) or 2-col (desktop xl) grid
+
+### DigitalAlbumCard
+
+**File:** `src/features/events/components/event-detail/components/DigitalAlbumCard.tsx`
+
+Layout: 2-part (stacked on mobile, side-by-side on desktop)
+- **Left (flex-shrink-0)**: QR code + download button
+- **Right (flex-1)**: MobilePreview that cycles between landing ↔ grid modes every 5s (only when `photoUrls.length > 0`)
+
+Features:
+- MobilePreview receives `photos` prop with real approved photo URLs
+- Cycling driven by `useEffect` — stops when no photos available
+- Phone frame wrapped in link to guest URL
+
+### PhotoWallCard
+
+**File:** `src/features/events/components/event-detail/components/PhotoWallCard.tsx`
+
+Layout: TV frame mockup (dark border, rounded corners) containing embedded LiveSlideshow
+
+Features:
+- LiveSlideshow initialized with `isPreview=true` to prevent fake Picsum injection
+- Displays approved media in a slideshow within TV frame
+- Hidden on mobile (display: none md:block)
+- Hover overlay with "Mở toàn màn hình" button links to `/liveshow/:id`
+
+### Bug Fix: isPreview Guard
+
+**File:** `src/features/events/components/live-slideshow/use-live-slideshow-state.ts`
+
+The simulation effect (fake Picsum injection every 20s) now respects `isPreview` flag:
+- When `isPreview=true`, no fake media injected (preview-only mode)
+- When `isPreview=false`, simulates real-time media arrivals (liveshow mode)
+
+Do not treat Guests, Moderation, or Liveshow tabs as current route tabs unless the source adds them.
+
+## Deployment
+
+The app builds to static assets with Vite and can be hosted as an SPA. `vercel.json` handles SPA rewrites when used on Vercel.
+
+Current production caveat:
+
+- Static deployment works with mock data.
+- Real backend integration requires changing `MOCK_FALLBACK` and validating the external API contract.
+
+## Security Notes
+
+Current frontend behavior:
+
+- Bearer token stored in Zustand persistence.
+- Refresh request attempted on 401.
+- Guest session ID stored in `localStorage` as `memoraize_guest_sid`.
+
+Production backend requirements remain external:
+
+- HTTPS-only API.
+- Secure refresh token storage.
+- CORS configured for deployed origins.
+- Server-side authorization for event/media operations.
+
+## Guest Upload Image Processing
+
+The guest upload flow includes client-side image processing to optimize upload performance and handle camera-specific UX needs.
+
+### Processing Pipeline
+
+```text
+User selects/captures image
+  |
+  +-- if file.type.startsWith('image/')
+        |
+        +-- async compressImage()
+              |
+              +-- browser-image-compression (Web Worker)
+                    Max 2MB | Quality 0.8 | EXIF auto-rotate
+              |
+              +-- UploadItem.processedFile = compressed File
+              +-- UploadItem.processingState = 'ready' | 'error'
+  |
+  +-- if camera capture && flip requested
+        |
+        +-- flipImageHorizontal() (canvas scaleX -1)
+        |
+        +-- replaces processedFile
+  |
+  +-- on upload, send processedFile (not original)
+```
+
+### Compression Details
+
+File: `src/features/events/pages/guest/utils/compress-image.ts`
+
+- Library: `browser-image-compression`
+- Max size: 2 MB
+- Quality: 0.8 (JPEG)
+- Max dimensions: 2048px
+- EXIF handling: `-2` (auto-rotate based on EXIF Orientation tag — fixes selfie rotation)
+- Web Worker: enabled (non-blocking)
+- Output: JPEG file, preserving original filename (`.jpg` extension)
+- Error handling: Throws on failure → caller sets `processingState = 'error'`
+
+### Flip Utility
+
+File: `src/features/events/pages/guest/utils/flip-image.ts`
+
+- Canvas-based horizontal flip (translate + scale -1)
+- Input should be compressed (≤2MB) for fast canvas operation (~100ms)
+- Resolves to JPEG File
+- Errors (Image load, canvas context) → reject Promise
+
+### Upload Item State
+
+File: `src/features/events/pages/guest/components/upload-item.types.ts`
+
+```typescript
+type ProcessingState = 'processing' | 'ready' | 'error';
+type CaptureMode = 'gallery' | 'camera';
+
+interface UploadItem {
+  // ... existing fields ...
+  processingState: ProcessingState;  // image compression state
+  processedFile?: File;               // compressed result (uploaded to backend)
+  captureMode: CaptureMode;           // 'camera' shows flip icon; 'gallery' hides it
+}
+```
+
+- Images created from camera capture have `captureMode = 'camera'` → flip icon visible in UploadItemCard
+- Images from gallery have `captureMode = 'gallery'` → flip icon hidden
+- Videos always have `processingState = 'ready'` (no compression)
+- Compression initializes new items with `processingState = 'processing'`
+
+### UploadItemCard UI
+
+- Spinner overlay while `processingState === 'processing'`
+- Error badge if `processingState === 'error'` (red outline, cross icon)
+- Flip icon only for `captureMode === 'camera'`
+
+### Upload Button Guard
+
+UploadReviewScreen:
+
+- Submit button disabled while any item has `processingState === 'processing'`
+- Button label updates: "Gửi" (ready) → "Đang xử lý..." (processing) → "Gửi lại" (error)
+- Upload uses `processedFile` if available, otherwise original `file`
+
+---
+
+## Payment Flow (Sepay + VietQR)
+
+Per-event one-time payment via VietQR. No subscription. No card-on-file.
+
+```text
+1. Host POST /api/payments { event_id, plan_slug, coupon_code? }
+   → BE validates, creates Payment row (status=pending, sepay_order_id, expires_at=now+30min)
+   → Returns { payment_id, qr_image_url, final_amount_vnd, expires_at }
+
+2. FE shows QR + countdown. Polls GET /api/payments/:id every 3s.
+
+3. User scans QR with bank app, transfers amount with description containing sepay_order_id.
+
+4. User's bank reflects transaction → Sepay polls bank account → detects matching order_id.
+
+5. Sepay POST /api/webhooks/sepay
+   Authorization: Apikey <SEPAY_WEBHOOK_SECRET>
+   Body: { content (contains order_id), transferAmount, transferType, referenceCode, ... }
+
+6. BE webhook handler (idempotent):
+   - Verify Authorization
+   - Extract order_id from content
+   - Find Payment, idempotency check (status=paid → return 200)
+   - Verify amount matches
+   - @Transactional:
+     - Payment: status=paid, paid_at, sepay_transaction_id
+     - Create EventSubscription (status=active, lifetime)
+     - Expire any prior active sub for event
+     - Increment coupon.used_count + create CouponRedemption (if applicable)
+   - Push SSE "subscription.activated"
+   - Async: send receipt email via Resend
+   - Return 200 OK
+
+7. FE poll sees status=paid → invalidate ['events', id, 'permissions'] → UI updates feature gating.
+```
+
+Full spec: `docs/payment-sepay-vietqr-spec.md`.
+
+---
+
+## Plan & Quota Model
+
+**Per-event one-time pricing — 4 tiers** (see `docs/event-pricing-and-r2-cost-model.md`):
+
+| slug | name_vn | price | photos | videos | occasions | retention |
+|---|---|---:|---:|---:|---:|---|
+| `trial` | Dùng Thử | 0 | 50 | 0 | 1 | 1 month |
+| `memory` | Kỷ Niệm | 199k | 500 | 5 | 1 | lifetime |
+| `special_day` | Ngày Đáng Nhớ | 349k | 2,000 | 20 | unlimited | lifetime |
+| `moment` | Trọn Khoảnh Khắc | 699k | 5,000 | 60 | unlimited | lifetime |
+
+- Plan stored on `event_subscriptions` table (not `users`)
+- Event without active subscription = trial state (no row)
+- `users.plan` in API response = derived "highest active plan" for FE backward compat
+- Quota check at upload time uses atomic `SELECT … FOR UPDATE` to avoid race
+- Text posts don't count toward photo/video quota
+
+---
+
+## Known Gaps
+
+- Backend partially implemented (~35%) — see `docs/backend-requirements.md` for module status
+- Current BE entities (User, Event, MediaFile, EventAlbum) lệch FE contract — cần rebuild per `docs/db-schema.md`
+- No automated test scripts in `package.json` (frontend)
+- Backend payment + OAuth + Coupon modules chưa code (spec only)
+- Real backend mode default false until BE Phase 1-6 done — see `docs/project-roadmap.md`

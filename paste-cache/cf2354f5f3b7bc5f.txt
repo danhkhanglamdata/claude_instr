@@ -1,0 +1,17 @@
+File 1: cover-image-picker.tsx
+
+Backdrop line: className="absolute inset-0 lg:right-[326px]"
+→ Đổi thành: className="absolute inset-0"
+(Bỏ lg:right-[326px] để backdrop tối toàn màn hình, không còn cột sáng)
+Modal wrapper line: className="absolute inset-0 lg:right-[326px] flex items-center justify-center p-4 pointer-events-none"
+→ Đổi thành: className="absolute inset-0 flex items-center justify-center p-4 lg:pr-[360px] pointer-events-none"
+(Backdrop full screen, nhưng justify-center tính trong vùng trừ lg:pr-[360px] → modal tự shift sang trái)
+Modal panel max-width: max-w-3xl (768px)
+→ Đổi thành: max-w-2xl (672px) hoặc giữ max-w-3xl tùy visual
+File 2: EventNewPage.tsx
+
+Preview wrapper line: className="origin-top flex justify-end pr-2 mt-2"
+→ Đổi thành: className="origin-top flex justify-end mt-2"
+(Bỏ pr-2, hoặc thêm pl-4 để preview sát cạnh phải column hơn)
+Hoặc right aside container: className="hidden lg:block h-[calc(100vh-56px)] overflow-y-auto order-3 bg-transparent scrollbar-hide"
+→ Thêm pl-4 vào để preview dịch phải thêm trong column 310px

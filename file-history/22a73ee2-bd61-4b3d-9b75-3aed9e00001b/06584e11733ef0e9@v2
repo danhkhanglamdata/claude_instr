@@ -1,0 +1,355 @@
+import React from 'react';
+import { HostLayout } from '../../../../components/layout/HostLayout';
+import { Button } from '../../../../components/ui/Button';
+import { Skeleton } from '../../../../components/ui/Skeleton';
+import { EventCard } from '../../components/EventCard';
+import { useAuthStore } from '../../../../store';
+import { useMyEvents } from '../../../../hooks/api/useEvents';
+import {
+  Plus,
+  Calendar,
+  Users,
+  Image as ImageIcon,
+  Database,
+  Copy,
+  Download,
+  ExternalLink,
+  Play,
+} from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { cn } from '../../../../utils';
+import { motion } from 'motion/react';
+
+// ---------------------------------------------------------------------------
+// StatCard
+// ---------------------------------------------------------------------------
+interface StatCardProps {
+  icon: React.ElementType;
+  label: string;
+  value: string | number;
+  delta?: string;
+  deltaPositive?: boolean;
+  index: number;
+}
+
+const StatCard: React.FC<StatCardProps> = ({ icon: Icon, label, value, delta, deltaPositive = true, index }) => (
+  <motion.div
+    initial={{ opacity: 0, y: 16 }}
+    animate={{ opacity: 1, y: 0 }}
+    transition={{ delay: index * 0.08, duration: 0.4, ease: 'easeOut' }}
+    className="bg-cream-100 rounded-card border border-cream-200 shadow-card p-[22px] flex flex-col gap-3"
+  >
+    {/* Top row: icon + delta */}
+    <div className="flex items-start justify-between">
+      <div className="w-11 h-11 rounded-full bg-orange-50 border border-orange-100 flex items-center justify-center shrink-0">
+        <Icon className="w-5 h-5 text-orange-500" />
+      </div>
+      {delta && (
+        <span
+          className={cn(
+            'text-[11px] font-bold px-2 py-0.5 rounded-pill',
+            deltaPositive
+              ? 'bg-success-light text-success-dark'
+              : 'bg-error-light text-error-dark',
+          )}
+        >
+          {delta}
+        </span>
+      )}
+    </div>
+
+    {/* Bottom: number + label */}
+    <div>
+      <span className="block text-[34px] leading-none font-black text-warm-900">{value}</span>
+      <span className="block text-[13px] text-warm-600 mt-1">{label}</span>
+    </div>
+  </motion.div>
+);
+
+// ---------------------------------------------------------------------------
+// SkeletonStatCard
+// ---------------------------------------------------------------------------
+const SkeletonStatCard: React.FC = () => (
+  <div className="bg-cream-100 rounded-card border border-cream-200 shadow-card p-[22px] flex flex-col gap-3">
+    <Skeleton className="w-11 h-11 rounded-full" />
+    <div className="space-y-2 mt-1">
+      <Skeleton className="h-8 w-16 rounded" />
+      <Skeleton className="h-4 w-28 rounded" />
+    </div>
+  </div>
+);
+
+// ---------------------------------------------------------------------------
+// SkeletonEventCard — mirrors EventCard proportions
+// ---------------------------------------------------------------------------
+const SkeletonEventCard: React.FC = () => (
+  <div className="bg-cream-100 rounded-card border border-cream-200 shadow-card overflow-hidden">
+    <Skeleton className="w-full aspect-video" />
+    <div className="p-4 space-y-3">
+      <Skeleton className="h-5 w-3/4 rounded" />
+      <Skeleton className="h-4 w-1/2 rounded" />
+      <div className="h-px bg-cream-200" />
+      <div className="flex items-center justify-between">
+        <div className="flex gap-3">
+          <Skeleton className="h-4 w-12 rounded" />
+          <Skeleton className="h-4 w-12 rounded" />
+        </div>
+        <Skeleton className="h-9 w-20 rounded-pill" />
+      </div>
+    </div>
+  </div>
+);
+
+// ---------------------------------------------------------------------------
+// QRCard — mock since real QR endpoint not wired to dashboard yet
+// ---------------------------------------------------------------------------
+const QRCard: React.FC<{ slug?: string }> = ({ slug = 'su-kien-cua-ban' }) => {
+  const url = `memoraize.vn/${slug}`;
+
+  const handleCopy = () => {
+    navigator.clipboard.writeText(`https://${url}`).catch(() => {});
+  };
+
+  return (
+    <div className="bg-cream-100 rounded-card border border-cream-200 shadow-card p-5 flex flex-col gap-4 h-full">
+      <div className="flex items-center gap-2">
+        <div className="w-2 h-2 rounded-full bg-orange-500" />
+        <h3 className="text-[13px] font-black text-warm-900 uppercase tracking-widest">QR sự kiện</h3>
+      </div>
+
+      {/* Placeholder QR visual */}
+      <div className="flex justify-center">
+        <div className="w-28 h-28 border-2 border-cream-200 rounded-card-sm p-2">
+          <div className="w-full h-full grid grid-cols-7 gap-px">
+            {Array.from({ length: 49 }).map((_, i) => (
+              <div
+                key={i}
+                className={cn(
+                  'rounded-[1px]',
+                  // Deterministic pattern from index for QR-like look
+                  (i % 3 === 0 || i % 7 === 0) ? 'bg-warm-900' : 'bg-cream-100',
+                )}
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <p className="text-[13px] font-bold text-warm-900 text-center truncate">{url}</p>
+
+      <div className="flex gap-2 mt-auto">
+        <Button size="sm" className="flex-1 rounded-pill" leftIcon={<Download className="w-3.5 h-3.5" />}>
+          Tải QR
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="flex-1 rounded-pill"
+          leftIcon={<Copy className="w-3.5 h-3.5" />}
+          onClick={handleCopy}
+        >
+          Sao chép
+        </Button>
+      </div>
+    </div>
+  );
+};
+
+// ---------------------------------------------------------------------------
+// LiveEventCard
+// ---------------------------------------------------------------------------
+interface LiveEventCardProps {
+  eventId?: string;
+  eventTitle?: string;
+  slug?: string;
+}
+
+const LiveEventCard: React.FC<LiveEventCardProps> = ({ eventId, eventTitle, slug }) => (
+  <div className="bg-cream-100 rounded-card border border-cream-200 shadow-card p-5 flex flex-col gap-4 h-full">
+    <div className="flex items-center gap-2">
+      <span className="w-2 h-2 rounded-full bg-success animate-pulse" />
+      <h3 className="text-[13px] font-black text-warm-900 uppercase tracking-widest">Đang diễn ra</h3>
+    </div>
+
+    {eventId ? (
+      <>
+        <p className="text-[17px] font-black text-warm-900 line-clamp-2">{eventTitle}</p>
+        <div className="flex flex-col gap-2 mt-auto">
+          <Link to={`/events/${eventId}/liveshow`}>
+            <Button size="sm" className="w-full rounded-pill" leftIcon={<Play className="w-3.5 h-3.5" />}>
+              Mở Liveshow
+            </Button>
+          </Link>
+          <Link to={`/events/${eventId}?tab=album`}>
+            <Button size="sm" variant="ghost" className="w-full rounded-pill" leftIcon={<ImageIcon className="w-3.5 h-3.5" />}>
+              Xem ảnh
+            </Button>
+          </Link>
+        </div>
+      </>
+    ) : (
+      <div className="flex-1 flex flex-col items-center justify-center gap-2 py-4">
+        <span className="text-3xl">📅</span>
+        <p className="text-[13px] text-warm-600 text-center">Chưa có sự kiện nào đang diễn ra</p>
+      </div>
+    )}
+  </div>
+);
+
+// ---------------------------------------------------------------------------
+// EmptyState
+// ---------------------------------------------------------------------------
+const EmptyState: React.FC = () => (
+  <motion.div
+    initial={{ opacity: 0, y: 20 }}
+    animate={{ opacity: 1, y: 0 }}
+    transition={{ duration: 0.5 }}
+    className="bg-cream-100 rounded-card border border-cream-200 shadow-card p-16 text-center col-span-full"
+  >
+    <div className="text-5xl mb-6">📅</div>
+    <h3 className="text-[20px] font-black text-warm-900 mb-2">Chưa có sự kiện nào</h3>
+    <p className="text-[14px] text-warm-600 mb-8 max-w-xs mx-auto">
+      Tạo sự kiện đầu tiên và chia sẻ QR để bạn bè cùng gửi ảnh!
+    </p>
+    <Link to="/events/new">
+      <Button leftIcon={<Plus className="w-4 h-4" />} size="md" className="rounded-pill shadow-btn-primary">
+        Tạo sự kiện ngay
+      </Button>
+    </Link>
+  </motion.div>
+);
+
+// ---------------------------------------------------------------------------
+// Dashboard page
+// ---------------------------------------------------------------------------
+export default function Dashboard() {
+  const { data, isLoading, isError, refetch } = useMyEvents();
+  const { user } = useAuthStore();
+
+  const events = data?.events ?? [];
+  const totalMedia = events.reduce((acc, curr) => acc + (curr.media_count ?? 0), 0);
+  const totalStorage = events.reduce((acc, curr) => acc + (curr.storage_used_bytes ?? 0), 0) / (1024 * 1024 * 1024);
+  const activeEvent = events.find((e) => e.status === 'active');
+  const firstName = user?.full_name?.split(' ').pop() ?? 'bạn';
+
+  return (
+    <HostLayout>
+      {/* Topbar */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
+        <div>
+          <h1 className="text-[28px] font-black text-warm-900 leading-tight">Sự kiện của bạn</h1>
+          <p className="text-[14px] text-warm-600 mt-0.5">
+            Chào {firstName}! Hôm nay cùng ghi lại những khoảnh khắc nhé.
+          </p>
+        </div>
+        <Link to="/events/new">
+          <Button
+            leftIcon={<Plus className="w-4 h-4" />}
+            size="md"
+            className="rounded-pill shadow-btn-primary w-full md:w-auto"
+          >
+            Tạo sự kiện
+          </Button>
+        </Link>
+      </div>
+
+      {/* Stats grid */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+        {isLoading ? (
+          <>
+            <SkeletonStatCard />
+            <SkeletonStatCard />
+            <SkeletonStatCard />
+            <SkeletonStatCard />
+          </>
+        ) : (
+          <>
+            <StatCard
+              icon={Calendar}
+              label="Sự kiện đang mở"
+              value={events.filter((e) => e.status === 'active').length}
+              delta="+0"
+              index={0}
+            />
+            <StatCard
+              icon={Users}
+              label="Khách tham gia"
+              value={events.reduce((a, e) => a + (e.occasions?.length ?? 0), 0)}
+              delta="+0"
+              index={1}
+            />
+            <StatCard
+              icon={ImageIcon}
+              label="Ảnh đã nhận"
+              value={totalMedia.toLocaleString('vi-VN')}
+              delta="+0"
+              index={2}
+            />
+            <StatCard
+              icon={Database}
+              label="Dung lượng"
+              value={`${totalStorage.toFixed(1)} GB`}
+              index={3}
+            />
+          </>
+        )}
+      </div>
+
+      {/* QR + Live row */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
+        <QRCard slug={activeEvent?.slug ?? events[0]?.slug} />
+        <LiveEventCard
+          eventId={activeEvent?.id}
+          eventTitle={activeEvent?.title}
+          slug={activeEvent?.slug}
+        />
+      </div>
+
+      {/* Events section */}
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="text-[18px] font-black text-warm-900">Tất cả sự kiện</h2>
+        <Link
+          to="/events"
+          className="flex items-center gap-1 text-[13px] font-bold text-orange-700 hover:text-orange-500 transition-colors duration-150"
+        >
+          Xem tất cả <ExternalLink className="w-3.5 h-3.5" />
+        </Link>
+      </div>
+
+      {/* Loading */}
+      {isLoading && (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <SkeletonEventCard />
+          <SkeletonEventCard />
+          <SkeletonEventCard />
+        </div>
+      )}
+
+      {/* Error */}
+      {isError && !isLoading && (
+        <div className="bg-error-light border border-error/20 rounded-card p-8 text-center">
+          <p className="text-[14px] text-error-dark font-bold mb-4">Không tải được danh sách sự kiện.</p>
+          <Button size="sm" variant="ghost" className="rounded-pill" onClick={() => refetch()}>
+            Thử lại
+          </Button>
+        </div>
+      )}
+
+      {/* Empty */}
+      {!isLoading && !isError && events.length === 0 && (
+        <div className="grid grid-cols-1">
+          <EmptyState />
+        </div>
+      )}
+
+      {/* Success — events grid */}
+      {!isLoading && !isError && events.length > 0 && (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {events.map((event, index) => (
+            <EventCard key={event.id} event={event} index={index} />
+          ))}
+        </div>
+      )}
+    </HostLayout>
+  );
+}

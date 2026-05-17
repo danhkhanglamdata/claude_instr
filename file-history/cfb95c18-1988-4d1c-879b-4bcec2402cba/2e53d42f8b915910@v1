@@ -1,0 +1,354 @@
+import React from 'react';
+import { Link } from 'react-router-dom';
+import { Button } from '../../components/ui/Button';
+import { 
+  Camera, 
+  ArrowRight,
+  Heart,
+  Users,
+  Image as ImageIcon,
+  ChevronDown,
+  Star,
+  Check,
+  X,
+  Zap,
+  Play,
+  Target,
+  Sparkles,
+  Trophy,
+  CreditCard,
+  ShieldCheck
+} from 'lucide-react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { cn } from '../../utils';
+import { BrandLogo } from '../../components/layout/BrandLogo';
+import { useAuthStore } from '../../store';
+
+const FAQItem = ({ question, answer }: any) => {
+  const [isOpen, setIsOpen] = React.useState(false);
+  return (
+    <div className="border-b border-stone-100 last:border-0">
+      <button 
+        onClick={() => setIsOpen(!isOpen)}
+        className="w-full py-6 flex items-center justify-between text-left hover:text-primary transition-colors"
+      >
+        <span className="font-bold text-lg">{question}</span>
+        <ChevronDown className={cn("w-5 h-5 transition-transform duration-300", isOpen && "rotate-180")} />
+      </button>
+      <AnimatePresence>
+        {isOpen && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            className="overflow-hidden"
+          >
+            <p className="pb-6 text-text-muted leading-relaxed">{answer}</p>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};
+
+export default function Landing() {
+  return (
+    <div className="min-h-screen bg-white selection:bg-primary/20">
+      {/* Navbar */}
+      <nav className="fixed top-0 left-0 right-0 z-50 bg-white/90 backdrop-blur-md border-b border-stone-100">
+        <div className="max-w-7xl mx-auto px-4 lg:px-6 h-16 lg:h-20 flex items-center justify-between">
+          <BrandLogo />
+          
+          <div className="hidden lg:flex items-center gap-8">
+            <Link to="/pricing" className="text-sm font-bold text-text-muted hover:text-primary transition-colors">Bảng giá</Link>
+            <Link to="/blog" className="text-sm font-bold text-text-muted hover:text-primary transition-colors">Blog</Link>
+          </div>
+
+          <div className="flex items-center gap-2 lg:gap-4">
+            <Link to="/login" className="hidden sm:block">
+              <Button variant="ghost" className="font-bold text-sm">Đăng nhập</Button>
+            </Link>
+            <Link to="/register">
+              <Button className="rounded-full px-4 lg:px-6 py-2 lg:py-2.5 font-bold shadow-lg shadow-primary/20 text-xs lg:text-sm whitespace-nowrap">
+                Bắt đầu ngay
+              </Button>
+            </Link>
+          </div>
+        </div>
+      </nav>
+
+      {/* Hero Section */}
+      <section className="pt-40 pb-24 px-4 relative overflow-hidden">
+        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full h-full -z-10 opacity-30 pointer-events-none">
+          <div className="absolute top-20 left-10 w-72 h-72 bg-primary/20 rounded-full blur-[120px]" />
+          <div className="absolute bottom-20 right-10 w-96 h-96 bg-orange-200/30 rounded-full blur-[150px]" />
+        </div>
+
+        <div className="max-w-7xl mx-auto text-center space-y-8">
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="inline-flex items-center gap-2 px-4 py-2 bg-orange-50 text-primary rounded-full text-sm font-bold"
+          >
+            <Star className="w-4 h-4 fill-primary" />
+            <span>ỨNG DỤNG CHIA SẺ ẢNH SỰ KIỆN #1 VIỆT NAM</span>
+          </motion.div>
+
+          <motion.h1 
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.1 }}
+            className="text-5xl md:text-7xl font-bold text-text-dark leading-[1.1] tracking-tight max-w-4xl mx-auto"
+          >
+            Dễ dàng thu thập ảnh từ mọi khách mời tại <span className="text-primary">Sự kiện</span> của bạn
+          </motion.h1>
+
+          <motion.p 
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.2 }}
+            className="text-xl text-text-muted max-w-2xl mx-auto leading-relaxed"
+          >
+            Tạo album kỹ thuật số, khách quét QR và upload ảnh ngay lập tức — không cần tải app, không rắc rối, kể cả người lớn tuổi cũng dùng được.
+          </motion.p>
+
+          <motion.div 
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.3 }}
+            className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-4"
+          >
+            <Link to="/register">
+              <Button size="lg" className="rounded-full px-10 h-16 text-lg font-bold shadow-xl shadow-primary/30">Tạo sự kiện ngay</Button>
+            </Link>
+            <Button variant="outline" size="lg" className="rounded-full px-10 h-16 text-lg font-bold bg-white" leftIcon={<Play className="w-5 h-5 fill-current" />}>
+              Xem cách hoạt động
+            </Button>
+          </motion.div>
+
+          <motion.div
+            initial={{ opacity: 0, y: 40 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.5, duration: 0.8 }}
+            className="pt-16 relative"
+          >
+            <div className="relative mx-auto max-w-5xl">
+              <div className="absolute -top-10 -left-10 w-40 h-40 bg-primary/10 rounded-full blur-3xl" />
+              <div className="absolute -bottom-10 -right-10 w-40 h-40 bg-orange-200/20 rounded-full blur-3xl" />
+              <img 
+                src="https://picsum.photos/seed/memoraize-hero/1200/800" 
+                alt="Dashboard Mockup" 
+                className="rounded-[40px] shadow-2xl border-8 border-white w-full object-cover aspect-video"
+                referrerPolicy="no-referrer"
+              />
+            </div>
+          </motion.div>
+        </div>
+      </section>
+
+      {/* Stats */}
+      <section className="py-24 px-4 bg-white text-center">
+        <div className="max-w-4xl mx-auto space-y-6">
+          <h2 className="text-5xl md:text-6xl font-bold text-primary">31,882,298</h2>
+          <p className="text-2xl font-bold text-text-dark">khoảnh khắc đã được chia sẻ & lưu giữ</p>
+          <p className="text-lg text-text-muted">Bởi hơn 1,107,064 sự kiện đáng nhớ trên khắp thế giới.</p>
+          
+          <div className="pt-12 flex flex-wrap justify-center gap-8 opacity-40 grayscale">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/a/a9/Amazon_logo.svg" className="h-6" alt="brand" />
+            <img src="https://upload.wikimedia.org/wikipedia/commons/2/2f/Google_2015_logo.svg" className="h-6" alt="brand" />
+            <img src="https://upload.wikimedia.org/wikipedia/commons/0/08/Netflix_2015_logo.svg" className="h-6" alt="brand" />
+            <img src="https://upload.wikimedia.org/wikipedia/commons/b/b1/Apple_logo_black.svg" className="h-6" alt="brand" />
+          </div>
+        </div>
+      </section>
+
+      {/* Testimonials */}
+      <section className="py-24 px-4 bg-orange-xlight/20">
+        <div className="max-w-7xl mx-auto">
+          <div className="text-center mb-16">
+            <h2 className="text-4xl font-bold text-text-dark">Khách hàng nói gì về chúng tôi</h2>
+            <div className="flex justify-center gap-1 mt-4">
+              {[1,2,3,4,5].map(i => <Star key={i} className="w-5 h-5 fill-primary text-primary" />)}
+            </div>
+            <p className="text-sm text-text-muted mt-2">Đánh giá 4.8/5 dựa trên hơn 500+ nhận xét.</p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+            {[
+              { name: "Minh Anh", event: "Đám cưới tại Hà Nội", text: "Ứng dụng quá tuyệt vời! Khách mời của tôi rất hào hứng khi thấy ảnh của mình hiện ngay trên màn hình lớn. Việc thu thập ảnh sau đám cưới chưa bao giờ dễ dàng đến thế." },
+              { name: "Hoàng Nam", event: "Sinh nhật 18 tuổi", text: "Dễ dùng cực kỳ, ngay cả ông bà mình cũng quét được QR và gửi ảnh. Cảm ơn Memoraize đã giúp mình lưu giữ những khoảnh khắc này." },
+              { name: "Thu Thảo", event: "Hội nghị Doanh nghiệp", text: "Giải pháp chuyên nghiệp cho các sự kiện công ty. Chúng tôi đã thu thập được hàng nghìn tấm ảnh từ nhân viên mà không tốn chút công sức nào." }
+            ].map((item, i) => (
+              <div key={i} className="bg-white p-8 rounded-3xl border border-stone-100 shadow-sm relative">
+                <div className="flex gap-1 mb-4">
+                  {[1,2,3,4,5].map(j => <Star key={j} className="w-4 h-4 fill-primary text-primary" />)}
+                </div>
+                <p className="text-text-dark font-medium leading-relaxed mb-6 italic">"{item.text}"</p>
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 bg-stone-200 rounded-full overflow-hidden">
+                    <img src={`https://i.pravatar.cc/100?u=${i}`} alt="avatar" />
+                  </div>
+                  <div>
+                    <p className="font-bold text-sm">{item.name}</p>
+                    <p className="text-xs text-text-muted">{item.event}</p>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Comparison */}
+      <section className="py-24 px-4 bg-white">
+        <div className="max-w-4xl mx-auto border-2 border-primary rounded-[40px] p-8 md:p-16 relative overflow-hidden">
+          <div className="absolute top-0 right-0 w-32 h-32 bg-primary/5 rounded-full -mr-16 -mt-16" />
+          
+          <div className="text-center mb-12">
+            <h2 className="text-3xl md:text-4xl font-bold text-text-dark mb-4 uppercase tracking-tight">Chúng tôi coi trọng việc chia sẻ ảnh</h2>
+            <p className="text-text-muted">Đừng chấp nhận những giải pháp phức tạp — hãy chọn sự đơn giản và hiệu quả.</p>
+          </div>
+
+          <div className="grid md:grid-cols-2 gap-12">
+            <div className="space-y-6">
+              <div className="flex items-center gap-2 mb-4">
+                <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center">
+                  <Camera className="text-white w-5 h-5" />
+                </div>
+                <span className="font-bold text-xl text-primary">MEMORAIZE</span>
+              </div>
+              <ul className="space-y-4">
+                {[
+                  "Trải nghiệm mượt mà & đơn giản",
+                  "Album kỹ thuật số thiết kế đẹp",
+                  "Live Slideshow thời gian thực",
+                  "Không giới hạn khách mời",
+                  "Tùy chỉnh giao diện linh hoạt",
+                  "Bắt đầu miễn phí — chỉ trả khi cần"
+                ].map((item, i) => (
+                  <li key={i} className="flex items-center gap-3 text-sm font-bold text-text-dark">
+                    <Check className="w-5 h-5 text-green-500 shrink-0" />
+                    {item}
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="space-y-6 opacity-60">
+              <p className="font-bold text-text-muted mb-4">Các ứng dụng khác</p>
+              <ul className="space-y-4">
+                {[
+                  "Giao diện phức tạp & khó dùng",
+                  "Thiết kế lỗi thời, kém sang",
+                  "Không có tính năng Live Slideshow",
+                  "Giới hạn số lượng khách mời",
+                  "Ít tùy chọn tùy chỉnh",
+                  "Yêu cầu thanh toán ngay lập tức"
+                ].map((item, i) => (
+                  <li key={i} className="flex items-center gap-3 text-sm text-text-muted">
+                    <X className="w-5 h-5 text-red-400 shrink-0" />
+                    {item}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+          
+          <div className="mt-12 text-center">
+            <Button size="lg" className="rounded-full px-12 h-14 font-bold">Bắt đầu ngay</Button>
+          </div>
+        </div>
+      </section>
+
+      {/* Comparison section remains as is */}
+      {/* FAQ Area */}
+      <section className="py-24 px-4 bg-white border-t border-stone-100">
+        <div className="max-w-3xl mx-auto">
+          <div className="text-center mb-16">
+            <h2 className="text-4xl font-bold text-text-dark">Câu hỏi thường gặp</h2>
+            <p className="text-text-muted mt-4">Mọi thứ bạn cần biết về Memoraize.</p>
+          </div>
+
+          <div className="bg-white rounded-[32px] p-8 shadow-sm border border-stone-100">
+            <FAQItem 
+              question="Khách mời có cần tải ứng dụng để tham gia không?"
+              answer="Hoàn toàn không! Khách mời chỉ cần quét mã QR bằng camera điện thoại hoặc truy cập qua đường link. Album sẽ mở trực tiếp trên trình duyệt web của họ."
+            />
+            <FAQItem 
+              question="Tôi có thể tải tất cả ảnh về máy không?"
+              answer="Có, bạn có thể tải toàn bộ album về máy tính hoặc điện thoại chỉ với một cú nhấp chuột. Chúng tôi cung cấp file nén chất lượng cao."
+            />
+            <FAQItem 
+              question="Memoraize có an toàn và riêng tư không?"
+              answer="Chúng tôi coi trọng quyền riêng tư của bạn. Chỉ những người có mã QR hoặc link album mới có thể xem và đóng góp ảnh. Bạn cũng có thể cài đặt mật khẩu cho album nếu muốn."
+            />
+            <FAQItem 
+              question="Tính năng Live Slideshow hoạt động như thế nào?"
+              answer="Bạn chỉ cần mở link Slideshow trên bất kỳ thiết bị nào có kết nối internet (Smart TV, Laptop nối máy chiếu). Ảnh khách vừa upload sẽ tự động hiện lên màn hình sau vài giây."
+            />
+            <FAQItem 
+              question="Tôi có thể dùng thử miễn phí không?"
+              answer="Tất nhiên! Bạn có thể tạo sự kiện và trải nghiệm đầy đủ các tính năng cơ bản hoàn toàn miễn phí."
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* Footer */}
+      <footer className="py-20 px-4 bg-white border-t border-stone-100">
+        <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-4 gap-12">
+          <div className="space-y-6">
+            <Link to="/" className="flex items-center gap-2">
+              <div className="w-10 h-10 bg-primary rounded-xl flex items-center justify-center">
+                <Camera className="text-white w-6 h-6" />
+              </div>
+              <span className="font-bold text-2xl tracking-tighter text-text-dark">MEMORAIZE</span>
+            </Link>
+            <p className="text-sm text-text-muted leading-relaxed">
+              Nền tảng chia sẻ ảnh sự kiện thông minh, giúp bạn lưu giữ mọi khoảnh khắc đáng nhớ từ khách mời.
+            </p>
+          </div>
+
+          <div>
+            <h4 className="font-bold mb-6 text-text-dark">Khám phá</h4>
+            <ul className="space-y-4 text-sm text-text-muted">
+              <li><Link to="/pricing" className="hover:text-primary transition-colors">Bảng giá</Link></li>
+              <li><Link to="/blog" className="hover:text-primary transition-colors">Blog kinh nghiệm</Link></li>
+              <li><a href="#" className="hover:text-primary transition-colors">Live Slideshow</a></li>
+              <li><a href="#" className="hover:text-primary transition-colors">Mẫu QR Code</a></li>
+            </ul>
+          </div>
+
+          <div>
+            <h4 className="font-bold mb-6 text-text-dark">Hỗ trợ</h4>
+            <ul className="space-y-4 text-sm text-text-muted">
+              <li><a href="#" className="hover:text-primary transition-colors">Trung tâm trợ giúp</a></li>
+              <li><a href="#" className="hover:text-primary transition-colors">Hướng dẫn sử dụng</a></li>
+              <li><a href="#" className="hover:text-primary transition-colors">Liên hệ tư vấn</a></li>
+              <li><a href="#" className="hover:text-primary transition-colors">Phản hồi</a></li>
+            </ul>
+          </div>
+
+          <div>
+            <h4 className="font-bold mb-6 text-text-dark">Công ty</h4>
+            <ul className="space-y-4 text-sm text-text-muted">
+              <li><a href="#" className="hover:text-primary transition-colors">Về chúng tôi</a></li>
+              <li><a href="#" className="hover:text-primary transition-colors">Liên hệ</a></li>
+              <li><a href="#" className="hover:text-primary transition-colors">Điều khoản</a></li>
+              <li><a href="#" className="hover:text-primary transition-colors">Bảo mật</a></li>
+            </ul>
+          </div>
+        </div>
+        
+        <div className="max-w-7xl mx-auto pt-20 mt-20 border-t border-stone-100 flex flex-col md:flex-row justify-between items-center gap-6">
+          <p className="text-xs text-text-light">© 2025 Memoraize. Made with ❤️ in Vietnam.</p>
+          <div className="flex gap-6">
+            <a href="#" className="text-text-light hover:text-primary transition-colors"><ImageIcon className="w-5 h-5" /></a>
+            <a href="#" className="text-text-light hover:text-primary transition-colors"><Users className="w-5 h-5" /></a>
+            <a href="#" className="text-text-light hover:text-primary transition-colors"><Heart className="w-5 h-5" /></a>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}

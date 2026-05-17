@@ -1,0 +1,23 @@
+# Memoraize — Project Memory Index
+
+> **IMPORTANT:** Read this file first at EVERY session start, then read `discussions/session-summary.md`
+
+## Project
+- [Project Context](project/memoraize-project-context.md) — What Memoraize is, scope, current phase, stack
+- [Architecture Decisions](project/architecture-decisions.md) — Key decisions made and why
+- [Features Built](project/features-built.md) — Implemented features log
+- [Known Issues](project/known-issues.md) — Bugs, gaps, tech debt
+- [Session Log](project/session-log.md) — Per-session summaries
+
+## Discussions (ALL SESSIONS - append only, never delete)
+- [Session Summaries](discussions/session-summary.md) — **READ THIS BEFORE ANY WORK**
+
+## Feedback
+- [Frontend Rules](feedback/frontend-hard-rules.md) — Hard constraints from project_in4/rules_for_CLAUDE.md
+- [Developer Preferences](feedback/developer-preferences.md) — How the dev likes to work with Claude
+
+---
+
+## Quick Access
+
+Memory folder: `C:\Users\Admin\Downloads\memoraize\memory\`

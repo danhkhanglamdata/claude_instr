@@ -1,0 +1,89 @@
+# Phase 02 — Extend MobilePreview with photos prop
+
+## Overview
+- **Priority**: High
+- **Status**: pending
+- **File**: `src/features/events/components/MobilePreview.tsx`
+
+## Context
+
+`MobilePreview` grid mode (`mode='grid'`) hiện hardcode empty state:
+```tsx
+<p className="text-warm-400 text-[11px] font-bold italic tracking-wide">
+  Hãy trở thành người đầu tiên chia sẻ!
+</p>
+```
+
+Cần thêm `photos?: string[]` prop — khi có ảnh, render 2-column grid; khi empty, giữ nguyên empty state.
+
+## Changes to MobilePreview.tsx
+
+### 1. Thêm prop vào interface
+
+```ts
+interface MobilePreviewProps {
+  // ... existing props ...
+  photos?: string[];  // approved media URLs for grid mode (max 6)
+}
+```
+
+### 2. Destructure prop
+
+```tsx
+export const MobilePreview: React.FC<MobilePreviewProps> = ({
+  // ... existing ...
+  photos = [],
+}) => {
+```
+
+### 3. Thay thế empty state trong grid mode
+
+**BEFORE** (khoảng line 307-311):
+```tsx
+{/* Empty state — khớp brand voice */}
+<div className="flex-1 flex items-center justify-center">
+  <p className="text-warm-400 text-[11px] font-bold italic tracking-wide">
+    Hãy trở thành người đầu tiên chia sẻ!
+  </p>
+</div>
+```
+
+**AFTER**:
+```tsx
+{/* Gallery content — ảnh thật nếu có, empty state nếu không */}
+<div className="flex-1 overflow-y-auto hide-scrollbar">
+  {photos.length > 0 ? (
+    <div className="grid grid-cols-2 gap-0.5 p-0.5">
+      {photos.slice(0, 6).map((url, i) => (
+        <div key={i} className="aspect-square overflow-hidden bg-cream-100">
+          <img
+            src={url}
+            alt=""
+            className="w-full h-full object-cover"
+            loading="lazy"
+            referrerPolicy="no-referrer"
+          />
+        </div>
+      ))}
+    </div>
+  ) : (
+    <div className="flex-1 flex items-center justify-center h-full">
+      <p className="text-warm-400 text-[11px] font-bold italic tracking-wide text-center px-4">
+        Hãy trở thành người đầu tiên chia sẻ!
+      </p>
+    </div>
+  )}
+</div>
+```
+
+## Notes
+
+- `photos.slice(0, 6)` — tối đa 6 ảnh trong 2-col grid → 3 hàng, vừa với chiều cao frame
+- `aspect-square` cho ô ảnh → grid đều đẹp
+- `gap-0.5` thay vì `gap-1` để ảnh sát nhau hơn (Instagram-style)
+- `referrerPolicy="no-referrer"` nhất quán với các `img` khác trong codebase
+
+## Success Criteria
+- `MobilePreview mode='grid' photos={['url1', 'url2', ...]}` hiển thị grid ảnh
+- `MobilePreview mode='grid' photos={[]}` vẫn hiển thị empty state text
+- Không ảnh hưởng `mode='landing'`

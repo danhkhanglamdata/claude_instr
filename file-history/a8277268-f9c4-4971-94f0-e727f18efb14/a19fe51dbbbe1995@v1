@@ -1,0 +1,181 @@
+# Database Schema - External Backend Contract
+
+**Last Updated:** May 8, 2026  
+**Status:** intended PostgreSQL schema for an external/future backend
+
+## Scope
+
+This repository currently has no backend runtime or database migrations. This schema documents the intended backend storage model that would support the frontend API contract.
+
+Use this as a contract starting point, not proof of an implemented database in this repo.
+
+## ERD
+
+```text
+users --< events --< occasions --< media
+              |
+              +--< media
+              +--< export_jobs
+
+users --< refresh_tokens
+users --< password_reset_tokens
+```
+
+## `users`
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `id` | UUID PK | Default `gen_random_uuid()` |
+| `email` | VARCHAR(255) UNIQUE NOT NULL | Login identifier |
+| `password_hash` | VARCHAR(255) nullable | Null for OAuth-only accounts |
+| `full_name` | VARCHAR(255) NOT NULL | Display name |
+| `avatar_url` | TEXT nullable | Optional avatar |
+| `plan` | VARCHAR(20) NOT NULL | `free`, `event`, `business` |
+| `auth_provider` | VARCHAR(20) NOT NULL | `email`, `google` |
+| `email_verified_at` | TIMESTAMPTZ nullable | Verification marker |
+| `created_at` | TIMESTAMPTZ NOT NULL | Default now |
+| `updated_at` | TIMESTAMPTZ NOT NULL | Default now |
+
+## `events`
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `id` | UUID PK | Default `gen_random_uuid()` |
+| `host_id` | UUID FK | References `users.id` |
+| `title` | VARCHAR(255) NOT NULL | Required |
+| `subtitle` | VARCHAR(500) nullable | Optional subtitle |
+| `slug` | VARCHAR(255) UNIQUE NOT NULL | Used by host/public links |
+| `event_type` | VARCHAR(50) NOT NULL | Includes `default`, `wedding`, `birthday`, `party`, `conference`, `corporate`, `travel`, `yearbook`, `other`, `custom` |
+| `cover_image_url` | TEXT nullable | Cover image |
+| `status` | VARCHAR(20) NOT NULL | `active`, `closed` |
+| `starts_at` | TIMESTAMPTZ nullable | Event start |
+| `location` | VARCHAR(500) nullable | Event location |
+| `is_public` | BOOLEAN NOT NULL | Public/PIN behavior |
+| `access_password` | VARCHAR(100) nullable | PIN/password if private |
+| `qr_scan_count` | INTEGER NOT NULL | QR scan counter |
+| `settings` | JSONB NOT NULL | Event settings |
+| `created_at` | TIMESTAMPTZ NOT NULL | Default now |
+| `updated_at` | TIMESTAMPTZ NOT NULL | Default now |
+
+Suggested `settings` shape:
+
+```json
+{
+  "moderation_enabled": false,
+  "is_auto_thank_you_enabled": true,
+  "thank_you_message": null,
+  "show_qr_on_liveshow": true,
+  "hide_side_images_on_liveshow": false,
+  "is_ticker_enabled": false,
+  "ticker_texts": [],
+  "liveshow_style": "bento",
+  "album_backgrounds": [],
+  "title_font_family": null
+}
+```
+
+## `occasions`
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `id` | UUID PK | Default `gen_random_uuid()` |
+| `event_id` | UUID FK NOT NULL | References `events.id` |
+| `name` | VARCHAR(255) NOT NULL | Occasion name |
+| `is_default` | BOOLEAN NOT NULL | Backend should create one default occasion per event |
+| `created_at` | TIMESTAMPTZ NOT NULL | Default now |
+| `updated_at` | TIMESTAMPTZ NOT NULL | Default now |
+
+Recommended constraint:
+
+```sql
+CREATE UNIQUE INDEX idx_occasions_one_default
+ON occasions(event_id)
+WHERE is_default = true;
+```
+
+## `media`
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `id` | UUID PK | Default `gen_random_uuid()` |
+| `event_id` | UUID FK NOT NULL | References `events.id` |
+| `occasion_id` | UUID FK NOT NULL | References `occasions.id` |
+| `type` | VARCHAR(20) NOT NULL | `image`, `video`, `text` |
+| `r2_key` | TEXT nullable | Object storage key |
+| `thumbnail_r2_key` | TEXT nullable | Thumbnail key |
+| `mime_type` | VARCHAR(100) nullable | Null for text posts |
+| `file_size_bytes` | BIGINT nullable | Null for text posts |
+| `width` | INTEGER nullable | Image/video width |
+| `height` | INTEGER nullable | Image/video height |
+| `duration_seconds` | NUMERIC(10,2) nullable | Video duration |
+| `display_name` | VARCHAR(255) nullable | Uploader name |
+| `content` | TEXT nullable | Caption or text post content |
+| `bg_style` | VARCHAR(50) nullable | Text post background key |
+| `moderation_status` | VARCHAR(20) NOT NULL | `pending`, `approved`, `rejected` |
+| `uploaded_at` | TIMESTAMPTZ NOT NULL | Default now |
+
+The API should return `r2_url` and `thumbnail_url` as derived CDN URLs rather than requiring the frontend to build them.
+
+## `refresh_tokens`
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `id` | UUID PK | Default `gen_random_uuid()` |
+| `user_id` | UUID FK NOT NULL | References `users.id` |
+| `token_hash` | VARCHAR(255) UNIQUE NOT NULL | Store hash only |
+| `expires_at` | TIMESTAMPTZ NOT NULL | Expiry |
+| `created_at` | TIMESTAMPTZ NOT NULL | Default now |
+
+## `password_reset_tokens`
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `id` | UUID PK | Default `gen_random_uuid()` |
+| `user_id` | UUID FK NOT NULL | References `users.id` |
+| `code` | VARCHAR(10) NOT NULL | OTP/reset code |
+| `expires_at` | TIMESTAMPTZ NOT NULL | Expiry |
+| `used_at` | TIMESTAMPTZ nullable | Consumption marker |
+| `created_at` | TIMESTAMPTZ NOT NULL | Default now |
+
+## `export_jobs`
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `id` | UUID PK | Returned as `job_id` |
+| `event_id` | UUID FK NOT NULL | References `events.id` |
+| `status` | VARCHAR(20) NOT NULL | `processing`, `ready`, `failed` |
+| `download_url` | TEXT nullable | Ready ZIP/PDF URL |
+| `expires_at` | TIMESTAMPTZ nullable | Download expiry |
+| `created_at` | TIMESTAMPTZ NOT NULL | Default now |
+| `updated_at` | TIMESTAMPTZ NOT NULL | Default now |
+
+## Recommended Indexes
+
+```sql
+CREATE INDEX idx_events_host_id ON events(host_id);
+CREATE INDEX idx_occasions_event_id ON occasions(event_id);
+CREATE INDEX idx_media_occasion_id ON media(occasion_id, moderation_status, uploaded_at DESC);
+CREATE INDEX idx_media_event_id ON media(event_id, moderation_status, uploaded_at DESC);
+CREATE INDEX idx_refresh_tokens_user_id ON refresh_tokens(user_id);
+CREATE INDEX idx_password_reset_tokens_user_id ON password_reset_tokens(user_id);
+CREATE INDEX idx_export_jobs_event_id ON export_jobs(event_id);
+```
+
+## Derived API Fields
+
+| Field | Computation |
+|-------|-------------|
+| `Occasion.media_count` | Count approved media for occasion |
+| `Event.media_count` | Count approved media for event |
+| `Event.storage_used_bytes` | Sum event media file sizes |
+| `Media.r2_url` | CDN base URL + `r2_key` |
+| `Media.thumbnail_url` | CDN base URL + `thumbnail_r2_key` |
+| `EventStats.*` | Aggregations from media and occasions |
+| `EventPermissions.*` | User plan + event usage |
+| `Event.qr_code_url` | Generated QR image URL |
+
+## Notes
+
+- Plans are currently modeled as `users.plan`. A separate `plans` table is a future backend decision.
+- Guest sessions are currently client-generated and stored under `memoraize_guest_sid`. A backend may choose to persist sessions, but that is not implemented in this repo.
+- Focal point selection is currently frontend state/UI behavior; add persisted fields only if backend product requirements need them.

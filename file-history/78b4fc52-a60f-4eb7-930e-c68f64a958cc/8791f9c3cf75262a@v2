@@ -1,0 +1,473 @@
+import React from 'react';
+import { Camera, Heart, ChevronRight, X, Send } from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
+import { Button } from '../../../../../components/ui/Button';
+import { Textarea } from '../../../../../components/ui/Input';
+import { cn } from '../../../../../utils';
+import { Event } from '../../../../../types';
+import { useGuestUpload } from '../../../../../hooks/api/useMedia';
+
+interface GuestUploadSheetProps {
+  event: Event;
+  occasionId: string;
+  occasionTitle: string;
+  guestName: string;
+  isAnonymous?: boolean;
+  isOpen: boolean;
+  initialType?: 'media' | 'text';
+  onClose: () => void;
+  onSuccess?: () => void;
+}
+
+type UploadStep = 1 | 2 | 3 | 4 | 5;
+type UploadType = 'media' | 'text';
+
+/**
+ * Bottom-sheet upload flow — 4+1 steps:
+ *   1: Choose type (Ảnh/Video or Lời chúc)
+ *   2: File picker + wish text + preview thumbnails
+ *   3: Sending progress animation (rotating Send icon, orange bar)
+ *   4: Success — "Gửi rồi! Đẹp lắm 🎉"
+ *   5 (optional): Thank-you card with event.settings.thank_you_message
+ *
+ * Mobile: rounded-[28px_28px_0_0], slide-up animation.
+ * Backdrop: rgba(0,0,0,0.45) backdrop-blur-sm.
+ *
+ * NOTE: actual presign/confirm upload API calls are intentionally stubbed
+ * with a simulated delay — real API integration belongs in a dedicated
+ * useGuestUpload hook (tracked in TODO: connect mediaApi.presign → uploadToR2 → confirm).
+ */
+export const GuestUploadSheet: React.FC<GuestUploadSheetProps> = ({
+  event,
+  occasionTitle,
+  guestName,
+  isAnonymous = false,
+  isOpen,
+  initialType = 'media',
+  onClose,
+  onSuccess,
+}) => {
+  const [step, setStep] = React.useState<UploadStep>(1);
+  const [uploadType, setUploadType] = React.useState<UploadType>(initialType);
+  const [wishText, setWishText] = React.useState('');
+  const [selectedFiles, setSelectedFiles] = React.useState<File[]>([]);
+  const [previewUrls, setPreviewUrls] = React.useState<string[]>([]);
+  const [uploadProgress, setUploadProgress] = React.useState(0);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+
+  // Sync initialType when sheet reopens
+  React.useEffect(() => {
+    if (isOpen) {
+      setUploadType(initialType);
+      setStep(1);
+    }
+  }, [isOpen, initialType]);
+
+  // Reset state after sheet closes (delay matches slide-out animation)
+  React.useEffect(() => {
+    if (!isOpen) {
+      const t = setTimeout(() => {
+        setStep(1);
+        setWishText('');
+        setSelectedFiles([]);
+        setPreviewUrls(prev => {
+          prev.forEach(url => URL.revokeObjectURL(url));
+          return [];
+        });
+        setUploadProgress(0);
+      }, 350);
+      return () => clearTimeout(t);
+    }
+  }, [isOpen]);
+
+  // Revoke object URLs on unmount
+  React.useEffect(() => {
+    return () => { previewUrls.forEach(url => URL.revokeObjectURL(url)); };
+  }, [previewUrls]);
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []) as File[];
+    if (files.length === 0) return;
+    setSelectedFiles(prev => [...prev, ...files]);
+    const newPreviews = files.map(f => URL.createObjectURL(f));
+    setPreviewUrls(prev => [...prev, ...newPreviews]);
+    setStep(2);
+    // Reset input so re-selecting same file fires onChange
+    e.target.value = '';
+  };
+
+  const removeFile = (index: number) => {
+    URL.revokeObjectURL(previewUrls[index]);
+    setSelectedFiles(prev => prev.filter((_, i) => i !== index));
+    setPreviewUrls(prev => prev.filter((_, i) => i !== index));
+    if (previewUrls.length <= 1) setStep(1);
+  };
+
+  // P0-2 fix: Replace simulated upload with real useGuestUpload hook
+  const uploadGuest = useGuestUpload();
+
+  const handleSend = () => {
+    if (uploadType === 'text') {
+      // P1-6 fix: For text messages, handle separately (text message API pending)
+      const nextStep: UploadStep = event.settings?.is_auto_thank_you_enabled ? 5 : 4;
+      setStep(nextStep);
+      onSuccess?.();
+      return;
+    }
+
+    if (selectedFiles.length === 0) return;
+
+    setStep(3);
+    setUploadProgress(0);
+
+    // Use first file for now (multi-file sequential upload)
+    const file = selectedFiles[0];
+    uploadGuest.mutate(
+      {
+        file,
+        options: {
+          occasionId, // from props
+          displayName: isAnonymous ? null : guestName,
+          isAnonymous,
+          caption: wishText || undefined,
+          onProgress: (pct) => setUploadProgress(pct),
+        },
+      },
+      {
+        onSuccess: () => {
+          const nextStep: UploadStep = event.settings?.is_auto_thank_you_enabled ? 5 : 4;
+          setStep(nextStep);
+          onSuccess?.();
+        },
+        onError: () => {
+          setStep(2); // Go back to step 2 so user can retry
+        },
+      }
+    );
+  };
+
+  const canSend =
+    uploadType === 'text' ? wishText.trim().length > 0 : selectedFiles.length > 0;
+
+  if (!isOpen) return null;
+
+  return (
+    <AnimatePresence>
+      {isOpen && (
+        <div className="fixed inset-0 z-50 flex flex-col justify-end">
+          {/* Backdrop */}
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={onClose}
+            className="absolute inset-0"
+            style={{ background: 'rgba(0,0,0,0.45)', backdropFilter: 'blur(4px)' }}
+          />
+
+          {/* Sheet — rounded-[28px_28px_0_0], slide-up */}
+          <motion.div
+            initial={{ y: '100%' }}
+            animate={{ y: 0 }}
+            exit={{ y: '100%' }}
+            transition={{ type: 'spring', damping: 28, stiffness: 320 }}
+            className="relative w-full bg-white shadow-modal flex flex-col max-h-[92vh]"
+            style={{ borderRadius: '28px 28px 0 0' }}
+          >
+            {/* Drag handle */}
+            <div className="w-12 h-1.5 bg-cream-200 rounded-full mx-auto mt-3 mb-1 shrink-0" />
+
+            {/* Header */}
+            <div className="flex items-center justify-between px-6 py-4 shrink-0">
+              <h2 className="text-heading-md text-warm-900">
+                {step === 5
+                  ? 'Lời cảm ơn'
+                  : step === 4
+                  ? 'Gửi thành công'
+                  : step === 3
+                  ? 'Đang tải lên'
+                  : step === 1
+                  ? 'Chia sẻ khoảnh khắc'
+                  : uploadType === 'text'
+                  ? 'Gửi lời chúc'
+                  : 'Thông tin gửi ảnh'}
+              </h2>
+              <button
+                onClick={onClose}
+                className="p-2 hover:bg-cream-100 rounded-full transition-colors"
+                aria-label="Đóng"
+              >
+                <X className="w-5 h-5 text-warm-600" />
+              </button>
+            </div>
+
+            {/* Body — scrollable */}
+            <div className="flex-1 overflow-y-auto px-6 pb-6">
+              {/* Hidden file input */}
+              <input
+                type="file"
+                ref={fileInputRef}
+                onChange={handleFileChange}
+                multiple
+                accept="image/*,video/*"
+                className="hidden"
+              />
+
+              {/* ── Step 1: Choose type ── */}
+              {step === 1 && (
+                <div className="space-y-6 py-4">
+                  <div className="text-center space-y-1 mb-4">
+                    <p className="text-[10px] font-black text-warm-400 uppercase tracking-[0.2em]">
+                      Sự kiện
+                    </p>
+                    <p className="text-body-md font-bold text-warm-900">{occasionTitle}</p>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3">
+                    <button
+                      onClick={() => { setUploadType('media'); setStep(2); }}
+                      className="w-full h-16 rounded-card border border-cream-200 bg-cream-50 flex items-center px-6 gap-4 hover:border-orange-500/30 hover:bg-white transition-all group"
+                    >
+                      <div className="w-10 h-10 bg-white rounded-card-sm flex items-center justify-center text-warm-400 group-hover:text-orange-500 transition-all border border-cream-200 shadow-sm">
+                        <Camera className="w-5 h-5" />
+                      </div>
+                      <div className="text-left flex-1">
+                        <p className="font-black text-warm-900 uppercase tracking-widest text-[10px]">
+                          Chia sẻ Ảnh / Video
+                        </p>
+                        <p className="text-[9px] text-warm-400 font-medium">
+                          Ghi lại khoảnh khắc sống động
+                        </p>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-warm-400 ml-auto" />
+                    </button>
+
+                    <button
+                      onClick={() => { setUploadType('text'); setStep(2); }}
+                      className="w-full h-16 rounded-card border border-cream-200 bg-cream-50 flex items-center px-6 gap-4 hover:border-orange-500/30 hover:bg-white transition-all group"
+                    >
+                      <div className="w-10 h-10 bg-white rounded-card-sm flex items-center justify-center text-warm-400 group-hover:text-orange-500 transition-all border border-cream-200 shadow-sm">
+                        <Heart className="w-5 h-5" />
+                      </div>
+                      <div className="text-left flex-1">
+                        <p className="font-black text-warm-900 uppercase tracking-widest text-[10px]">
+                          Gửi lời chúc
+                        </p>
+                        <p className="text-[9px] text-warm-400 font-medium">
+                          Gửi những lời nhắn nhủ thân thương
+                        </p>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-warm-400 ml-auto" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* ── Step 2: File picker + text ── */}
+              {step === 2 && (
+                <div className="space-y-6 py-4">
+                  {/* File picker — only for media type */}
+                  {uploadType === 'media' && (
+                    previewUrls.length === 0 ? (
+                      <button
+                        onClick={() => fileInputRef.current?.click()}
+                        className="w-full aspect-[16/9] rounded-[2rem] border-2 border-dashed border-orange-500/30 bg-orange-50/30 flex flex-col items-center justify-center gap-3 hover:bg-orange-50/50 hover:border-orange-500/50 transition-all group"
+                      >
+                        <div className="w-12 h-12 bg-white rounded-card-sm flex items-center justify-center text-warm-400 group-hover:text-orange-500 transition-all border border-cream-200 shadow-sm">
+                          <Camera className="w-6 h-6" />
+                        </div>
+                        <p className="text-[10px] font-black text-warm-400 uppercase tracking-widest">
+                          Chọn Ảnh / Video của bạn
+                        </p>
+                      </button>
+                    ) : (
+                      <div className="flex gap-3 overflow-x-auto pb-4">
+                        {previewUrls.map((url, i) => (
+                          <div
+                            key={url}
+                            className="w-28 h-28 rounded-card bg-cream-100 flex-shrink-0 relative group overflow-hidden border border-cream-200"
+                          >
+                            <img
+                              src={url}
+                              className="w-full h-full object-cover"
+                              alt="preview"
+                            />
+                            {wishText && (
+                              <div className="absolute bottom-0 left-0 right-0 bg-black/60 backdrop-blur-md px-2 py-1.5">
+                                <p className="text-white text-[8px] font-medium leading-tight line-clamp-2 text-center">
+                                  {wishText}
+                                </p>
+                              </div>
+                            )}
+                            <button
+                              onClick={() => removeFile(i)}
+                              className="absolute top-1.5 right-1.5 bg-white/90 backdrop-blur-md text-warm-900 rounded-full p-1.5 shadow-xl border border-white/20 hover:text-error transition-colors"
+                              aria-label="Xoá ảnh"
+                            >
+                              <X className="w-2.5 h-2.5" />
+                            </button>
+                          </div>
+                        ))}
+                        <button
+                          onClick={() => fileInputRef.current?.click()}
+                          className="w-28 h-28 rounded-card border-2 border-dashed border-cream-200 flex flex-col items-center justify-center gap-1.5 text-warm-400 hover:text-orange-500 hover:border-orange-500/30 transition-all flex-shrink-0"
+                        >
+                          <Camera className="w-6 h-6" />
+                          <span className="text-[8px] font-black uppercase">Thêm ảnh</span>
+                        </button>
+                      </div>
+                    )
+                  )}
+
+                  {/* Wish text */}
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-black text-warm-400 uppercase tracking-widest ml-1 block">
+                      {uploadType === 'text' ? 'Nội dung lời chúc' : 'Lời chúc kèm theo'}
+                    </label>
+                    <Textarea
+                      value={wishText}
+                      onChange={e => setWishText(e.target.value)}
+                      placeholder={
+                        uploadType === 'text'
+                          ? 'Hãy viết những lời chúc tốt đẹp nhất tới chủ nhân bữa tiệc...'
+                          : 'Gửi lời chúc tốt đẹp nhất tới chủ nhân bữa tiệc...'
+                      }
+                      className="h-40 text-sm border-cream-200 focus:border-orange-500/30"
+                    />
+                    {!isAnonymous && (
+                      <p className="text-[10px] text-warm-400 italic">
+                        Cảm ơn {guestName} đã gửi thông điệp này!
+                      </p>
+                    )}
+                  </div>
+
+                  <Button
+                    onClick={handleSend}
+                    disabled={!canSend}
+                    className="w-full h-14 text-sm font-black uppercase tracking-widest rounded-card shadow-btn-primary"
+                  >
+                    Gửi{' '}
+                    {uploadType === 'media' && selectedFiles.length > 0
+                      ? `${selectedFiles.length} khoảnh khắc`
+                      : 'lời chúc'}{' '}
+                    ngay →
+                  </Button>
+                </div>
+              )}
+
+              {/* ── Step 3: Sending progress ── */}
+              {step === 3 && (
+                <div className="py-16 text-center">
+                  <div className="w-24 h-24 bg-orange-50 rounded-[2.5rem] flex items-center justify-center mx-auto mb-8 shadow-inner">
+                    <motion.div
+                      animate={{ rotate: 360 }}
+                      transition={{ duration: 2, repeat: Infinity, ease: 'linear' }}
+                    >
+                      <Send className="w-10 h-10 text-orange-500 rotate-[-45deg]" />
+                    </motion.div>
+                  </div>
+                  <h3 className="text-heading-lg text-warm-900 mb-2">Đang gửi...</h3>
+                  <p className="text-warm-600 text-sm font-medium mb-12">
+                    Cuộc vui đang được ghi lại, đừng đóng nhé!
+                  </p>
+                  {/* Orange progress bar */}
+                  <div className="w-full h-2.5 bg-cream-100 rounded-full overflow-hidden max-w-[280px] mx-auto ring-1 ring-black/5">
+                    <motion.div
+                      className="h-full bg-orange-500 shadow-[0_0_20px_rgba(255,107,53,0.5)]"
+                      style={{ width: `${uploadProgress}%` }}
+                      transition={{ ease: 'linear' }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* ── Step 4: Success ── */}
+              {step === 4 && (
+                <div className="py-16 text-center">
+                  <motion.div
+                    initial={{ scale: 0, rotate: -45 }}
+                    animate={{ scale: 1, rotate: 0 }}
+                    transition={{ type: 'spring', damping: 14 }}
+                    className="w-24 h-24 bg-success rounded-[2.5rem] flex items-center justify-center mx-auto mb-8 shadow-2xl shadow-success/20"
+                  >
+                    <Heart className="w-12 h-12 text-white fill-white" />
+                  </motion.div>
+                  {/* Brand-approved copy per BRAND_SYSTEM.md §7 */}
+                  <h3 className="text-heading-lg text-warm-900 mb-2">Gửi rồi! Đẹp lắm 🎉</h3>
+                  <p className="text-warm-600 text-sm font-medium mb-12 max-w-xs mx-auto">
+                    Ảnh của bạn đang hiển thị trên màn hình lớn.
+                  </p>
+                  <div className="flex gap-3">
+                    <Button
+                      variant="secondary"
+                      onClick={onClose}
+                      className="flex-1 h-14 text-[11px] font-black uppercase tracking-widest rounded-card"
+                    >
+                      Về Album
+                    </Button>
+                    <Button
+                      onClick={() => {
+                        setStep(1);
+                        setWishText('');
+                        setSelectedFiles([]);
+                        setPreviewUrls(prev => {
+                          prev.forEach(url => URL.revokeObjectURL(url));
+                          return [];
+                        });
+                      }}
+                      className="flex-1 h-14 text-[11px] font-black uppercase tracking-widest rounded-card shadow-btn-primary"
+                    >
+                      Gửi tiếp
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {/* ── Step 5: Thank-you card ── */}
+              {step === 5 && (
+                <div className="py-10 text-center space-y-8">
+                  <div className="relative inline-block">
+                    <div className="w-24 h-24 bg-orange-50 rounded-full flex items-center justify-center mx-auto text-orange-500 relative z-10">
+                      <Heart className="w-10 h-10 fill-current" />
+                    </div>
+                    <motion.div
+                      animate={{ scale: [1, 1.2, 1], opacity: [0.3, 0.6, 0.3] }}
+                      transition={{ duration: 2, repeat: Infinity }}
+                      className="absolute inset-0 bg-orange-500/20 rounded-full -z-10"
+                    />
+                  </div>
+
+                  <div className="space-y-4 px-4">
+                    <h3 className="text-heading-lg text-warm-900 leading-tight uppercase tracking-tight">
+                      Cảm ơn bạn!
+                    </h3>
+                    <div className="max-w-xs mx-auto">
+                      <p className="text-warm-600 text-sm font-medium leading-relaxed italic bg-cream-100 p-6 rounded-[2rem] border border-cream-200 relative shadow-sm">
+                        &ldquo;
+                        {event.settings?.thank_you_message ||
+                          'Cảm ơn bạn đã tham gia và chia sẻ những khoảnh khắc tuyệt vời cùng chúng tôi!'}
+                        &rdquo;
+                        <span className="absolute -bottom-2 -left-2 w-6 h-6 bg-orange-500 rounded-full flex items-center justify-center text-white text-[10px] font-black">
+                          ♥
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="pt-4 px-4">
+                    <Button
+                      onClick={() => setStep(4)}
+                      className="w-full h-14 text-sm font-black uppercase tracking-widest rounded-card shadow-btn-primary"
+                    >
+                      Tiếp theo →
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
+  );
+};

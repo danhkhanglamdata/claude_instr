@@ -1,0 +1,186 @@
+# Project Roadmap - Memoraize Full-Stack
+
+**Last Updated:** May 15, 2026
+**Current state:** Frontend resilience fixes complete; Backend started (~35% complete)
+
+## Current Baseline
+
+Implemented in this repo:
+
+- Vite/React SPA with React Router routes.
+- Public marketing, auth, pricing, blog, and guest event routes.
+- Protected dashboard, event creation, event detail, event setup, and liveshow routes.
+- Auth guard using Zustand.
+- React Query hooks for events, media, export, live media, and auth flows.
+- Axios API client with token and guest-session headers.
+- Mock REST interceptor and mock event/media data.
+- Event detail tabs: overview, photos, settings.
+
+Not implemented in this repo:
+
+- Backend server.
+- Database migrations/runtime.
+- `guest.api.ts`.
+- `useGuests` hook.
+- Automated test/e2e scripts.
+- Real backend integration still waits on backend Event CRUD/Occasions/SSE readiness.
+
+## Phase 1 - Frontend Foundation
+
+**Status:** complete
+
+- Feature-first source structure.
+- Shared UI and layout components.
+- Public and protected routing.
+- Auth pages and persisted auth store.
+- Event host and guest page structure.
+- Mock data and mock interceptor.
+- Centralized endpoint constants.
+
+## Phase 2 - Mocked Product Flow
+
+**Status:** current baseline
+
+- Event list/detail/create/update/delete hooks.
+- Media list, upload, delete, approve, and reject hooks.
+- Export request/status hooks.
+- Live media hook with SSE path and mock fallback.
+- Guest public event route.
+- Liveshow route.
+- Payment/pricing UI surface.
+
+Current caveat: although the frontend has API services and contracts, dev can still opt into mock fallback with `VITE_MOCK_FALLBACK=true`.
+
+## Phase 3 - Real Backend Readiness
+
+**Status:** in progress (backend now exists at `./backend/`, ~35% complete)
+
+**Backend Implementation Status:**
+- ✅ Auth module (login, register, refresh, OTP, password reset)
+- ✅ User CRUD (avatar, info, search/pagination)
+- ✅ Media presigned upload (R2 integration)
+- ❌ Event CRUD (controller empty)
+- ❌ Occasions/EventAlbum (service/controller empty)
+- ❌ Comment moderation (controller empty)
+- ❌ SSE live stream endpoint
+- ❌ Export jobs system
+- ❌ Plan/subscription system
+
+**Critical tasks (blocker for FE↔BE integration):**
+1. Align API URL prefix: Backend uses `/api/v1/...`, FE expects `/api/...` → decide once globally
+2. Login field alignment: Backend accepts `username`, FE sends `email` → Backend must accept email
+3. User model: Add missing `email`, `full_name`, `plan` fields to User entity + DB migration
+4. Event CRUD: Implement full Event controller + service (priority 1)
+5. Occasions: Implement EventAlbum service + controller with proper naming
+6. Upload confirm: Add `POST /api/occasions/:id/upload/confirm` endpoint
+7. Guest session: Align guest identity mechanism (header vs cookie)
+8. CORS: Whitelist frontend origin
+
+**Frontend prep tasks:**
+- Validate `VITE_MOCK_FALLBACK=false` against the real backend when backend Event/Occasions are ready
+- Validate `.env` behavior for `VITE_USE_MOCK=false`
+- Verify every endpoint against real backend (when ready)
+- Add integration tests for host create → guest upload → liveshow
+
+## Phase 4 - FE↔BE Integration & SSE
+
+**Status:** pending Phase 3 completion
+
+After Event CRUD and Occasions are implemented:
+
+**Backend tasks:**
+- Implement SSE live stream endpoint (`GET /api/e/:eventId/liveshow/media/stream`)
+- Implement Comment CRUD (moderation, approval flow)
+- Implement presign/upload/confirm flow with proper file tracking
+- Add guest session mechanism (coordinate with FE)
+
+**Frontend tasks:**
+- Keep `VITE_MOCK_FALLBACK=false` and test against real backend
+- Verify `useEventMedia` streams real data via SSE
+- Validate upload flow against real R2 storage
+- Implement `useGuests` hook if product scope requires guest listing
+
+## Phase 5 - Product Expansion
+
+**Status:** planned (post-integration)
+
+Candidate features:
+
+- Custom event branding (themes, colors)
+- Export ZIP/PDF with real backend jobs system
+- Advanced moderation (bulk actions, reporting)
+- Upload retry and recovery with resumable uploads
+- Payment provider integration (Stripe/PayPal)
+- Admin panel for user/event management
+- Comment threading and notifications
+
+These should be scoped after FE↔BE integration is validated.
+
+## Phase 6 - Quality and Launch Polish
+
+**Status:** planned (post-Phase 5)
+
+Frontend:
+- Add unit/component tests.
+- Add e2e coverage for core host and guest flows.
+- Run accessibility audit.
+- Measure bundle and Core Web Vitals.
+- Verify mobile guest upload UX.
+- Add production monitoring and analytics.
+
+Backend:
+- Add unit tests for all services.
+- Integration tests for critical workflows.
+- Load testing (concurrent uploads, live stream viewers).
+- Security hardening (input sanitization, SQL injection tests).
+
+## Technical Debt
+
+| Issue | Priority | Status |
+|-------|----------|--------|
+| Backend Event CRUD incomplete | P0 | In Phase 3 |
+| Backend Occasions (EventAlbum) empty | P0 | In Phase 3 |
+| API URL prefix mismatch (`/api/` vs `/api/v1/`) | P0 | In Phase 3 |
+| `MOCK_FALLBACK` hardcoded true | P0 | Fixed May 15, 2026 |
+| FE↔BE connection test missing | P0 | In Phase 4 |
+| Backend Comment moderation stub | P1 | In Phase 4 |
+| No test/e2e scripts (FE) | P1 | Phase 6 |
+| No test/e2e scripts (BE) | P1 | Phase 6 |
+| No `guest.api.ts` / `useGuests` | P2 | Only add if product scope requires |
+| Export jobs system not started | P2 | Phase 5 |
+
+## Launch Dependencies
+
+Backend (critical):
+- Event CRUD fully functional
+- Occasions/EventAlbum service + controller
+- SSE live stream endpoint
+- Guest session mechanism aligned
+- CORS configured for frontend origin
+- Database migrations applied (PostgreSQL)
+
+Frontend (critical):
+- Mock fallback configuration cleanup complete; real backend connection still needs validation
+- Real backend connection verified
+- Upload/confirm flow tested against real R2
+- SSE integration tested
+
+External:
+- Object storage credentials (Cloudflare R2)
+- Email service (Resend API key)
+- JWT secret key
+- Database host and credentials
+- Redis host and credentials
+- Production hosting configuration
+
+## Decision Log
+
+| Topic | Decision |
+|-------|----------|
+| Repo structure | Full-stack monorepo (src/ + backend/) |
+| Backend framework | Spring Boot 3 (Java 21, Maven) |
+| Backend branch | `tuantd` (feature branch) |
+| Default data source | Frontend: mock fallback; Backend: real implementation |
+| API prefix | Decision pending (backend /api/v1/... vs FE /api/...) |
+| Backend status | ~35% complete (auth, user, media presign done; Event/Occasions/Comment/SSE pending) |
+| Real backend rollout | Phase 4 (post Event CRUD + Occasions completion) |

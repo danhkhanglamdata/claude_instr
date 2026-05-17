@@ -1,0 +1,361 @@
+import React from 'react';
+import { Download, RefreshCw, Play, Trash2, ChevronDown, CheckSquare } from 'lucide-react';
+import { useEventMedia, useDeleteMedia } from '../../../../hooks/api/useMedia';
+import { ImageLightbox } from '../../../../components/ui/ImageLightbox';
+import { Button } from '../../../../components/ui/Button';
+import { cn } from '../../../../utils';
+import { Media } from '../../../../types';
+import { toast } from 'react-hot-toast';
+import { mediaApi } from '../../../../services/api/media.api';
+
+interface PhotosTabProps {
+  eventId: string;
+}
+
+/** Skeleton shimmer grid shown while loading */
+function PhotosGridSkeleton() {
+  return (
+    <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
+      {Array.from({ length: 12 }).map((_, i) => (
+        <div key={i} className="aspect-square rounded-card-sm skeleton" />
+      ))}
+    </div>
+  );
+}
+
+/** Empty state when no photos exist */
+function PhotosEmptyState() {
+  return (
+    <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
+      <span className="text-5xl">📸</span>
+      <div>
+        <p className="text-heading-md text-warm-900 font-bold">Chưa có ảnh nào</p>
+        <p className="text-body-md text-warm-600 mt-1">
+          Chia sẻ mã QR để khách bắt đầu gửi ảnh lên nhé!
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** Error state with retry */
+function PhotosErrorState({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
+      <span className="text-5xl">😅</span>
+      <div>
+        <p className="text-heading-md text-warm-900 font-bold">Không tải được ảnh</p>
+        <p className="text-body-md text-warm-600 mt-1">Có lỗi xảy ra khi tải dữ liệu.</p>
+      </div>
+      <Button variant="outline" className="rounded-pill" onClick={onRetry}>
+        Thử lại
+      </Button>
+    </div>
+  );
+}
+
+/** Single photo card with overlay controls */
+function PhotoCard({
+  media,
+  isSelected,
+  onSelect,
+  onDelete,
+  onClick,
+}: {
+  media: Media;
+  isSelected: boolean;
+  onSelect: (id: string) => void;
+  onDelete: (id: string) => void;
+  onClick: () => void;
+}) {
+  const isVideo = media.mime_type.startsWith('video');
+  const isText  = media.mime_type === 'text/plain';
+  const time = new Date(media.uploaded_at).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+
+  return (
+    <div
+      className={cn(
+        'relative aspect-square rounded-card-sm overflow-hidden group cursor-zoom-in border-2 transition-all duration-150',
+        isSelected ? 'border-orange-500 shadow-card' : 'border-transparent'
+      )}
+      onClick={onClick}
+    >
+      {/* Media content */}
+      {isText ? (
+        <div className="w-full h-full bg-[#1a1a1a] flex items-center justify-center p-4 text-center">
+          <p className="text-white text-[10px] font-medium italic leading-relaxed line-clamp-4">
+            "{media.caption}"
+          </p>
+        </div>
+      ) : (
+        <img
+          src={media.r2_url}
+          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
+          alt=""
+          referrerPolicy="no-referrer"
+          loading="lazy"
+        />
+      )}
+
+      {/* Video badge */}
+      {isVideo && (
+        <div className="absolute top-2 left-2 z-10">
+          <div className="w-6 h-6 bg-black/40 backdrop-blur rounded-full flex items-center justify-center border border-white/20">
+            <Play className="w-3 h-3 text-white fill-white ml-0.5" />
+          </div>
+        </div>
+      )}
+
+      {/* Checkbox overlay — top-left */}
+      <button
+        className={cn(
+          'absolute top-2 left-2 z-10 w-5 h-5 rounded-md border-2 flex items-center justify-center transition-all',
+          isSelected
+            ? 'bg-orange-500 border-orange-500'
+            : 'bg-black/30 border-white/60 opacity-0 group-hover:opacity-100',
+          isVideo && 'left-9'
+        )}
+        onClick={(e) => { e.stopPropagation(); onSelect(media.id); }}
+      >
+        {isSelected && <CheckSquare className="w-3 h-3 text-white" />}
+      </button>
+
+      {/* Uploader + time — bottom-right overlay */}
+      {!isText && (
+        <div className="absolute bottom-0 left-0 right-0 bg-black/50 backdrop-blur-sm px-2 py-1.5 translate-y-full group-hover:translate-y-0 transition-transform duration-200">
+          <p className="text-white text-[9px] font-bold truncate">
+            {media.display_name || 'Ẩn danh'} · {time}
+          </p>
+        </div>
+      )}
+
+      {/* Delete button — top-right */}
+      <button
+        className="absolute top-2 right-2 z-10 p-1.5 bg-error/80 backdrop-blur text-white rounded-lg opacity-0 group-hover:opacity-100 transition-opacity hover:bg-error active:scale-95"
+        onClick={(e) => { e.stopPropagation(); onDelete(media.id); }}
+      >
+        <Trash2 className="w-3 h-3" />
+      </button>
+    </div>
+  );
+}
+
+export function PhotosTab({ eventId }: PhotosTabProps) {
+  const [selected, setSelected]         = React.useState<Set<string>>(new Set());
+  const [lightboxOpen, setLightboxOpen] = React.useState(false);
+  const [lightboxIdx, setLightboxIdx]   = React.useState(0);
+  const [isExporting, setIsExporting]   = React.useState(false);
+  const [exportProgress, setExportProgress] = React.useState<string>('');
+
+  const {
+    data, isLoading, isError, refetch,
+    fetchNextPage, hasNextPage, isFetchingNextPage,
+  } = useEventMedia(eventId);
+
+  const deleteMedia = useDeleteMedia(eventId);
+
+  /** Flatten all pages into single Media array */
+  const allMedia: Media[] = React.useMemo(
+    () => data?.pages.flatMap(p => p.media ?? []) ?? [],
+    [data]
+  );
+
+  const toggleSelect = (id: string) => {
+    setSelected(prev => {
+      const next = new Set(prev);
+      next.has(id) ? next.delete(id) : next.add(id);
+      return next;
+    });
+  };
+
+  const handleDelete = (id: string) => {
+    deleteMedia.mutate(id, {
+      onError: () => toast.error('Ui, xoá chưa được 😅'),
+    });
+  };
+
+  const handleBulkDelete = () => {
+    selected.forEach(id => deleteMedia.mutate(id));
+    setSelected(new Set());
+    toast.success(`Đã xoá ${selected.size} ảnh`);
+  };
+
+  const openLightbox = (media: Media) => {
+    const idx = allMedia.findIndex(m => m.id === media.id);
+    setLightboxIdx(idx >= 0 ? idx : 0);
+    setLightboxOpen(true);
+  };
+
+  /** Tải tất cả — bắt đầu export job, poll status, rồi download */
+  const handleDownloadAll = async () => {
+    if (allMedia.length === 0) {
+      toast.error('Không có ảnh để tải');
+      return;
+    }
+    try {
+      setIsExporting(true);
+      setExportProgress('Đang chuẩn bị...');
+
+      // B1: Gọi API tạo export job
+      const job = await mediaApi.startExport(eventId);
+      setExportProgress('Đang nén ảnh...');
+
+      // B2: Poll cho đến khi xong
+      let attempts = 0;
+      const maxAttempts = 20;
+      let status = 'processing';
+
+      while (attempts < maxAttempts && status === 'processing') {
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        const poll = await mediaApi.pollExportStatus(job.job_id);
+        status = poll.status;
+        attempts++;
+
+        if (status === 'processing') {
+          setExportProgress(`Đang nén... ${Math.min(attempts * 15, 90)}%`);
+        }
+      }
+
+      if (status !== 'ready') {
+        toast.error('Quá trình nén quá lâu, thử lại sau nhé 😅');
+        setIsExporting(false);
+        setExportProgress('');
+        return;
+      }
+
+      // B3: Trigger browser download
+      const downloadUrl = `http://localhost:3000/api/exports/${job.job_id}/download.zip`;
+      const a = document.createElement('a');
+      a.href = downloadUrl;
+      a.download = '';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+
+      setExportProgress('');
+      setIsExporting(false);
+      toast.success('Đã tải về thành công! 🎉');
+
+    } catch {
+      toast.error('Ui, tải không được 😅');
+      setIsExporting(false);
+      setExportProgress('');
+    }
+  };
+
+  // Loading state
+  if (isLoading) {
+    return (
+      <div className="space-y-4">
+        <PhotosGridSkeleton />
+      </div>
+    );
+  }
+
+  // Error state
+  if (isError) {
+    return <PhotosErrorState onRetry={() => refetch()} />;
+  }
+
+  // Empty state
+  if (allMedia.length === 0) {
+    return <PhotosEmptyState />;
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Toolbar */}
+      <div className="flex justify-between items-center">
+        <p className="text-[13px] font-bold text-warm-600">
+          {allMedia.length} ảnh
+        </p>
+        <div className="flex items-center gap-2">
+          {isExporting && exportProgress && (
+            <span className="text-[12px] text-orange-600 font-semibold animate-pulse">
+              {exportProgress}
+            </span>
+          )}
+          <Button
+            variant="outline"
+            className="rounded-pill h-9 border-cream-200 text-warm-600 text-[12px]"
+            leftIcon={isExporting ? undefined : <Download className="w-3.5 h-3.5" />}
+            onClick={handleDownloadAll}
+            disabled={isExporting || allMedia.length === 0}
+          >
+            {isExporting ? 'Đang xử lý...' : 'Tải tất cả'}
+          </Button>
+          <Button
+            variant="outline"
+            className="rounded-pill h-9 border-cream-200 text-warm-600"
+            onClick={() => refetch()}
+          >
+            <RefreshCw className="w-4 h-4" />
+          </Button>
+        </div>
+      </div>
+
+      {/* Multi-select toolbar */}
+      {selected.size > 0 && (
+        <div className="flex items-center gap-3 px-4 py-2.5 bg-warm-900 text-white rounded-card-sm">
+          <span className="text-[12px] font-bold flex-1">Đã chọn {selected.size} ảnh</span>
+          <button
+            onClick={() => setSelected(new Set())}
+            className="text-[11px] text-white/70 hover:text-white font-semibold"
+          >
+            Bỏ chọn
+          </button>
+          <Button
+            variant="danger"
+            className="rounded-pill h-8 text-[11px] px-4"
+            onClick={handleBulkDelete}
+          >
+            Xoá đã chọn
+          </Button>
+        </div>
+      )}
+
+      {/* Photo grid */}
+      <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
+        {allMedia.map(media => (
+          <PhotoCard
+            key={media.id}
+            media={media}
+            isSelected={selected.has(media.id)}
+            onSelect={toggleSelect}
+            onDelete={handleDelete}
+            onClick={() => openLightbox(media)}
+          />
+        ))}
+      </div>
+
+      {/* Load more */}
+      {hasNextPage && (
+        <div className="flex justify-center pt-4">
+          <Button
+            variant="outline"
+            className="rounded-pill border-cream-200 text-warm-600"
+            onClick={() => fetchNextPage()}
+            disabled={isFetchingNextPage}
+            leftIcon={isFetchingNextPage ? undefined : <ChevronDown className="w-4 h-4" />}
+          >
+            {isFetchingNextPage ? 'Đang tải...' : 'Tải thêm'}
+          </Button>
+        </div>
+      )}
+
+      {/* Lightbox */}
+      <ImageLightbox
+        isOpen={lightboxOpen}
+        onClose={() => setLightboxOpen(false)}
+        images={allMedia.map(m => ({
+          url: m.r2_url,
+          uploader: m.display_name || 'Khách mời',
+          caption: m.caption,
+          isTextOnly: m.mime_type === 'text/plain',
+        }))}
+        currentIndex={lightboxIdx}
+        onNavigate={setLightboxIdx}
+      />
+    </div>
+  );
+}

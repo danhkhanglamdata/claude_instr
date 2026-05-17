@@ -1,0 +1,76 @@
+# Plan: Guest Join Flow — Cleanup & Fix
+
+## Context
+Guest join flow có 2 màn hình chính:
+- **Landing** (`GuestJoinScreen`) — ảnh bìa 45vh, type badge, date, location, subtitle, nút "Tham gia"
+- **Album** (`GuestEventHeader` + `GuestGalleryView`) — ảnh bìa 70vh, tên sự kiện, nút upload
+
+Sau khi đã thêm tính năng "đóng sự kiện" (`status: 'closed'`), cần cleanup code và fix bugs.
+
+## Changes
+
+### 1. GuestEventHeader.tsx
+**Vấn đề:**
+- `MetaRow` sub-component dùng field sai (`start_date`, `address`) — không tồn tại trong Event type
+- Upload button không check `closed` — guest vẫn thấy nút upload dù event đã đóng
+- Props `isLocked`, `isEnded` trong interface nhưng không dùng trong component
+
+**Thay đổi:**
+- [ ] Xóa `MetaRow` sub-component (line 17-44)
+- [ ] Xóa import `Calendar`, `MapPin` (không dùng nữa)
+- [ ] Xóa import `formatDate` (không dùng nữa)
+- [ ] Xóa `isLocked`, `isEnded` khỏi interface `GuestEventHeaderProps`
+- [ ] Xóa `MetaRow` usage (line 96, 127)
+- [ ] Thêm `{event.status !== 'closed' && <Button>}` cho cả mobile và desktop button
+
+**Sau:**
+```tsx
+// Chỉ còn tên sự kiện + upload button (có check closed)
+<motion.h1>{event.title}</motion.h1>
+{event.status !== 'closed' && <Button>Thêm vào album</Button>}
+```
+
+### 2. GuestJoinScreen.tsx
+**Vấn đề:**
+- `stone-600` → phải là `warm-600` (BRAND_SYSTEM)
+- `stone-300` → phải là `warm-400` (BRAND_SYSTEM)
+- `stone-700` → phải là `warm-800` (BRAND_SYSTEM)
+- `rounded-full` → phải là `rounded-pill` (BRAND_SYSTEM button rule)
+- `bg-white` → nên là `bg-cream-50` cho background trang
+
+**Thay đổi:**
+- [ ] Line 127: `text-stone-600` → `text-warm-600`
+- [ ] Line 131: `text-stone-300` → `text-warm-400`
+- [ ] Line 65: `bg-white` → `bg-cream-50`
+- [ ] Line 123: `bg-white` → `bg-cream-50`
+- [ ] Line 142: `rounded-full` → `rounded-pill`
+- [ ] Line 144: hover `hover:bg-orange-600` giữ nguyên (orange-600 là valid token)
+
+### 3. EventPublicPage.tsx
+**Vấn đề:**
+- Truyền `isLocked={event?.settings?.is_locked || false}` cho `GuestEventHeader` nhưng component không dùng
+
+**Thay đổi:**
+- [ ] Xóa prop `isLocked` khi gọi `GuestEventHeader`
+
+### 4. Verify Event type fields
+**Kiểm tra:** `event.starts_at` và `event.location` là fields đúng trong `Event` interface.
+- `starts_at: string | null` ✅ có trong type
+- `location: string | null` ✅ có trong type
+
+## Files to modify
+1. `src/features/events/pages/guest/components/GuestEventHeader.tsx`
+2. `src/features/events/pages/guest/components/GuestJoinScreen.tsx`
+3. `src/features/events/pages/guest/EventPublicPage.tsx`
+
+## Acceptance criteria
+- [ ] Build passes (`npm run build`)
+- [ ] GuestEventHeader chỉ hiển thị tên sự kiện + upload button (nếu không closed)
+- [ ] Upload button ẩn khi `status === 'closed'`
+- [ ] GuestJoinScreen dùng đúng BRAND tokens
+- [ ] Không còn field `start_date` hay `address` trong code
+- [ ] Test: `/e/lop-20-nam` → sau khi join → popup closed hiện, không thấy upload button
+
+## NOT in scope
+- EventMeta component (tách riêng) — không cần thiết vì MetaRow chỉ dùng trong GuestEventHeader và sẽ bị xóa
+- MobilePreview — preview component cho host, không phải guest-facing

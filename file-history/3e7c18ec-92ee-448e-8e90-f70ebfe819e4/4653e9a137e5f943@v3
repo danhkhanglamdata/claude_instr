@@ -1,0 +1,110 @@
+# Guest UI Survey Report — MobilePreview vs EventPublicPage vs Design System Reference
+
+**Date:** 2026-04-29
+**Scope:** `src/features/events/pages/guest/` vs `MobilePreview.tsx` vs `ui_kits/guest/` (design reference)
+
+---
+
+## Design Reference Summary (from `Memoraize Design System.zip`)
+
+The design system provides **React components** in `ui_kits/guest/components.jsx` — these are the definitive reference for how guest UI should look.
+
+### Key Design Specifications from Reference
+
+#### GuestLanding (Join Screen)
+- **Background:** Full-bleed photo slideshow (4 photos, 4500ms rotation, 2.5s fade)
+- **Gradient overlay:** `to bottom, rgba(0,0,0,0.5) 0%, rgba(0,0,0,0.3) 50%, rgba(0,0,0,0.75) 100%`
+- **Top:** "Made with Memoraize" chip — `rgba(255,255,255,0.12)` blur pill
+- **Title:** `fontFamily: var(--font-display)`, `fontStyle: italic`, `fontWeight: 900`, `fontSize: 44px`, white, `textShadow: 0 8px 32px rgba(0,0,0,0.5)`
+- **Subtitle:** Italic date/location line
+- **Join card:** White, `borderRadius: 32`, input height 56px, button "TIẾP TỤC" uppercase
+
+#### GuestEvent (Main Gallery)
+- **Hero height:** 320px
+- **Background:** 3 photos, 4500ms rotation, 2.5s opacity transition
+- **Gradient:** `rgba(0,0,0,0.15)` → `rgba(0,0,0,0.1)` → `rgba(28,25,23,0.75)`
+- **Status badge:** "Đang diễn ra" with LiveDot, blur backdrop
+- **User greeting:** "Xin chào, {name}" button top-right
+- **Title:** 36px Playfair italic white
+- **Date/location:** Icons + text below title (Calendar, MapPin)
+- **SocialProof strip:** AvatarStack + text + LiveDot count badge
+- **OccasionTabs:** Simple underline style (2px orange bottom border), NOT pill style
+- **Gallery:** 3 columns, 2px gap, no border-radius on thumbnails
+- **Sticky CTA:** 16px from bottom, 2 buttons: orange "Chia sẻ ảnh" + white heart button
+
+#### UploadSheet (Bottom Sheet)
+- **Animation:** `m-slide-up 250ms ease-out`
+- **Handle:** 40px × 4px, cream-200, centered
+- **Step 1:** File picker with dashed border
+- **Step 2:** File preview thumbnails + wish textarea
+- **Step 3:** Loading spinner with progress bar
+- **Step 4:** Green check, "Gửi rồi! Đẹp lắm 🎉"
+
+---
+
+## Comparison: Reference vs Current Implementation
+
+| Element | Design Reference | Current (EventPublicPage) | Status |
+|---------|-----------------|--------------------------|--------|
+| **Landing gradient** | `0.5/0.3/0.75` | `0.2/0.1/0.8` | DIFFERENT |
+| **Hero height** | 320px | 70vh (~500px) | DIFFERENT |
+| **Background rotation** | 4500ms | 5000ms | OFF by 500ms |
+| **Image fade** | 2.5s | 1s | DIFFERENT |
+| **Event title size** | 36px | ~36px (text-5xl) | OK |
+| **Date/location** | Icons + text below title | MISSING | GAP |
+| **Event type badge** | Not shown in reference | MISSING | GAP |
+| **Status badge** | "Đang diễn ra" with LiveDot | MISSING (GuestEventHeader) | GAP |
+| **User greeting** | "Xin chào, {name}" | MISSING | GAP |
+| **OccasionTabs style** | Underline only (2px orange) | Pill with border + shadow | VIOLATION |
+| **Tab font** | 14px, 800 weight active | 12px, different | SLIGHT DIFF |
+| **Sticky CTA** | 2 buttons (upload + heart) | 1 button only | INCOMPLETE |
+| **SocialProof** | 247 count, specific layout | EXISTS | OK |
+| **Gallery grid** | 3 cols, 2px gap | 3 cols, 2px gap | OK |
+| **UploadSheet handle** | 40×4px cream | MISSING (handle) | GAP |
+| **Upload success** | "Gửi rồi! Đẹp lắm 🎉" | EXISTS | OK |
+
+---
+
+## BRAND_SYSTEM Color Compliance
+
+| Token | Design Reference | Current | Fix |
+|-------|-----------------|---------|-----|
+| `warm-900` text | `#1C1917` | Uses `warm-900` | OK |
+| `warm-600` subtext | `#6B6560` | Uses `warm-600` | OK |
+| `cream-50` bg | `#FAFAF8` | Uses `cream-50` | OK |
+| `cream-100` card | `#F7F2E8` | Uses `cream-100` | OK |
+| `cream-200` border | `#EDE5D0` | Uses `cream-200` | OK |
+| `orange-500` primary | `#FF6B35` | Uses `orange-500` | OK |
+| Liveshow bg | `#0F0F0F` | `bg-[#0F0F0A]` | FIX |
+
+---
+
+## Animation Timing Reference
+
+| Animation | Reference Value | Current | Fix |
+|-----------|-----------------|---------|-----|
+| Background rotation | 4500ms | 5000ms | Change to 4500ms |
+| Image opacity fade | 2.5s | 1s | Change to 2.5s |
+| Bottom sheet | 250ms | ? | Check |
+| Upload success | 600ms | ? | Check |
+
+---
+
+## Files Needing Changes
+
+| File | Priority | Changes |
+|------|----------|---------|
+| `GuestEventHeader.tsx` | P0 | Add date/location with icons, status badge, user greeting, fix gradient |
+| `GuestJoinScreen.tsx` | P1 | Fix gradient values, animation timing |
+| `GuestGalleryView.tsx` | P1 | Change tabs to underline style |
+| `FloatingUploadButton.tsx` | P1 | Add 2nd heart button, show on mobile |
+| `GuestUploadSheet.tsx` | P2 | Add handle bar |
+
+---
+
+## Unresolved Questions
+
+1. Is hero height 320px (reference) or 70vh (current) correct for responsive?
+2. Should "Xin chào, {name}" be a button or text?
+3. Should event type badge be added (not in reference but was in MobilePreview)?
+4. Animation timing — should be exactly 4500ms/2.5s to match reference?

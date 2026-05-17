@@ -1,0 +1,45 @@
+// Centralized API endpoint definitions — all URL strings live here
+// Never hardcode URL strings in service files; import from this module instead.
+
+export const endpoints = {
+  auth: {
+    login:    '/api/auth/login',
+    register: '/api/auth/register',
+    logout:   '/api/auth/logout',
+    refresh:  '/api/auth/refresh',
+  },
+  events: {
+    list:         '/api/events',
+    create:       '/api/events',
+    detail:       (id: string) => `/api/events/${id}`,
+    update:       (id: string) => `/api/events/${id}`,
+    delete:       (id: string) => `/api/events/${id}`,
+    permissions:  (id: string) => `/api/events/${id}/permissions`,
+    stats:        (id: string) => `/api/events/${id}/stats`,
+    qr:           (id: string) => `/api/events/${id}/qr`,
+    public:       (idOrSlug: string) => `/api/events/${idOrSlug}`,
+    byShortCode:  (code: string) => `/api/e/${code}`,
+    export:       (id: string) => `/api/events/${id}/export`,
+    exportStatus: (jobId: string) => `/api/exports/${jobId}/status`,
+    mediaIdentity: (eventId: string, mediaId: string) =>
+      `/api/events/${eventId}/media/${mediaId}/identity`,
+  },
+  exports: {
+    status: (jobId: string) => `/api/exports/${jobId}/status`,
+    download: (jobId: string) => `/api/exports/${jobId}/download.zip`,
+  },
+  occasions: {
+    media:   (occasionId: string) => `/api/occasions/${occasionId}/media`,
+    presign: (occasionId: string) => `/api/occasions/${occasionId}/upload/presign`,
+    confirm: (occasionId: string) => `/api/occasions/${occasionId}/upload/confirm`,
+  },
+  media: {
+    byEvent: (eventId: string) => `/api/events/${eventId}/media`,
+    delete:  (mediaId: string) => `/api/media/${mediaId}`,
+    approve: (mediaId: string) => `/api/media/${mediaId}/approve`,
+    reject:  (mediaId: string) => `/api/media/${mediaId}/reject`,
+  },
+  guests: {
+    list: (eventId: string) => `/api/events/${eventId}/guests`,
+  },
+} as const;

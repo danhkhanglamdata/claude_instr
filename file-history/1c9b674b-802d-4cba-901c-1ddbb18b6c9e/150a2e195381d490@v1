@@ -1,0 +1,148 @@
+import React from 'react';
+import { useParams, Link, useSearchParams } from 'react-router-dom';
+import { LayoutDashboard, Image as ImageIcon, Settings, LayoutGrid } from 'lucide-react';
+import { HostLayout } from '../../../../components/layout/HostLayout';
+import { useEventDetail, useUpdateEvent } from '../../../../hooks/api/useEvents';
+import { Button } from '../../../../components/ui/Button';
+import { toast } from 'react-hot-toast';
+import { cn } from '../../../../utils';
+
+// Sub-components
+import { EventDetailHeader } from '../../components/event-detail/EventDetailHeader';
+import { OverviewTab } from '../../components/event-detail/OverviewTab';
+import { PhotosTab } from '../../components/event-detail/PhotosTab';
+import { SettingsTabContent } from '../../components/event-detail/SettingsTabContent';
+
+type EventDetailTab = 'overview' | 'photos' | 'settings';
+const VALID_TABS: EventDetailTab[] = ['overview', 'photos', 'settings'];
+
+/** Tab config cho sidebar nav */
+const TAB_NAV = [
+  { id: 'overview'  as EventDetailTab, label: 'Tổng quan', Icon: LayoutGrid },
+  { id: 'photos'    as EventDetailTab, label: 'Ảnh',        Icon: ImageIcon  },
+  { id: 'settings'  as EventDetailTab, label: 'Cài đặt',    Icon: Settings   },
+];
+
+export default function EventDetail() {
+  const { id }                          = useParams<{ id: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // P1-3 fix: useEventDetail(id) instead of useMyEvents().find() — single event query, no N+1
+  const { data: event, isLoading }      = useEventDetail(id ?? '');
+  const updateEvent                     = useUpdateEvent(id ?? '');
+
+  // Read tab from URL; default to photos
+  const urlTab = searchParams.get('tab') as EventDetailTab | null;
+  const [activeTab, setActiveTab] = React.useState<EventDetailTab>(
+    urlTab && VALID_TABS.includes(urlTab) ? urlTab : 'overview'
+  );
+
+  // P2-6 fix: Single source of truth — only sync URL→state, not state→URL bidirectionally
+  React.useEffect(() => {
+    if (urlTab && VALID_TABS.includes(urlTab) && urlTab !== activeTab) {
+      setActiveTab(urlTab);
+    } else if (!urlTab && activeTab !== 'overview') {
+      setSearchParams(prev => { prev.set('tab', activeTab); return prev; }, { replace: true });
+    }
+  }, [urlTab, activeTab, setSearchParams]);
+
+  // User changes tab → update URL
+  const handleTabChange = (tab: EventDetailTab) => {
+    setActiveTab(tab);
+    setSearchParams(prev => { prev.set('tab', tab); return prev; }, { replace: true });
+  };
+
+  /** Sidebar nav riêng cho EventDetail — inject vào HostLayout */
+  const eventNav = (
+    <>
+      {/* Link về Dashboard */}
+      <Link
+        to="/dashboard"
+        className="flex items-center gap-3 px-3 py-[10px] rounded-[10px] text-sm font-semibold text-warm-600 hover:bg-cream-50 hover:text-warm-900 transition-all duration-150"
+      >
+        <LayoutDashboard className="w-[18px] h-[18px] shrink-0" />
+        <span>Bảng điều khiển</span>
+      </Link>
+
+      {/* Divider */}
+      <div className="h-px bg-cream-200 my-1 mx-2" />
+
+      {/* Tab nav */}
+      {TAB_NAV.map(({ id, label, Icon }) => (
+        <button
+          key={id}
+          onClick={() => handleTabChange(id)}
+          className={cn(
+            'flex items-center gap-3 px-3 py-[10px] rounded-[10px] text-sm transition-all duration-150 w-full text-left',
+            activeTab === id
+              ? 'bg-orange-50 text-orange-700 font-extrabold'
+              : 'text-warm-600 font-semibold hover:bg-cream-50 hover:text-warm-900'
+          )}
+        >
+          <Icon className="w-[18px] h-[18px] shrink-0" />
+          <span>{label}</span>
+        </button>
+      ))}
+    </>
+  );
+
+  // Loading state
+  if (isLoading) {
+    return (
+      <HostLayout customNav={eventNav} fullWidth>
+        <div className="px-6 md:px-8 py-6 md:py-8">
+          <EventDetailHeader event={undefined} isLoading={true} />
+          <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 mt-6">
+            {Array.from({ length: 12 }).map((_, i) => (
+              <div key={i} className="aspect-square rounded-card-sm skeleton" />
+            ))}
+          </div>
+        </div>
+      </HostLayout>
+    );
+  }
+
+  // Not found
+  if (!event) {
+    return (
+      <HostLayout customNav={eventNav} fullWidth>
+        <div className="flex flex-col items-center justify-center py-24 gap-4 text-center">
+          <span className="text-5xl">🔍</span>
+          <h2 className="text-heading-lg text-warm-900 font-bold">Không tìm thấy sự kiện</h2>
+          <p className="text-body-md text-warm-600">Sự kiện có thể đã bị xoá hoặc bạn không có quyền truy cập.</p>
+          <Link to="/dashboard">
+            <Button variant="primary" className="rounded-pill mt-2">Quay lại Dashboard</Button>
+          </Link>
+        </div>
+      </HostLayout>
+    );
+  }
+
+  return (
+    <HostLayout customNav={eventNav} fullWidth>
+      <div className="px-6 md:px-8 py-6 md:py-8">
+        {/* Header: cover, title, status dropdown */}
+        <EventDetailHeader event={event} isLoading={false} />
+
+        {/* Tab content — không còn horizontal tabs */}
+        <div className="animate-in fade-in slide-in-from-bottom-2 duration-300">
+          {activeTab === 'overview' && <OverviewTab event={event} />}
+
+          {activeTab === 'photos' && <PhotosTab eventId={event.id} occasions={event.occasions} />}
+
+          {activeTab === 'settings' && (
+            <SettingsTabContent
+              event={event}
+              onSave={(fields) => {
+                updateEvent.mutate(fields as any, {
+                  onSuccess: () => toast.success('Đã lưu thay đổi ✅'),
+                  onError:   () => toast.error('Lưu không thành công 😅'),
+                });
+              }}
+            />
+          )}
+        </div>
+      </div>
+    </HostLayout>
+  );
+}

@@ -1,0 +1,82 @@
+import React from 'react';
+import { Clock, MapPin } from 'lucide-react';
+import { cn } from '../../../../../utils';
+import { Badge } from '../../../../../components/ui/Badge';
+import { GripVertical, Edit2, Trash2 } from 'lucide-react';
+import { toast } from 'react-hot-toast';
+
+const OCCASION_STATUS_LABEL: Record<string, string> = {
+  active:   'Đang diễn ra',
+  past:     'Đã qua',
+  upcoming: 'Sắp tới',
+  hidden:   'Đang ẩn',
+};
+
+const OCCASION_STATUS_VARIANT: Record<string, 'success' | 'neutral' | 'primary'> = {
+  active:   'success',
+  past:     'neutral',
+  upcoming: 'primary',
+  hidden:   'neutral',
+};
+
+interface OccasionCardProps {
+  occasion: { id: string; title: string; icon: string; status: string; starts_at?: string; location?: string };
+  onDelete: (id: string) => void;
+}
+
+export function OccasionCard({ occasion, onDelete }: OccasionCardProps) {
+  return (
+    <div className="bg-white p-5 rounded-card border border-cream-200 shadow-card flex items-center gap-4 group hover:shadow-card-hover hover:border-orange-500/20 transition-all">
+      <div className="cursor-grab text-warm-400 group-hover:text-orange-500 transition-colors flex-shrink-0">
+        <GripVertical className="w-5 h-5" />
+      </div>
+
+      <div className="w-11 h-11 bg-orange-50 rounded-card-sm flex items-center justify-center text-xl flex-shrink-0 border border-orange-100">
+        {occasion.icon}
+      </div>
+
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-2 mb-1">
+          <h3 className="font-bold text-[15px] text-warm-900 truncate">{occasion.title}</h3>
+          <Badge
+            variant={OCCASION_STATUS_VARIANT[occasion.status] ?? 'neutral'}
+            className="text-[10px] flex-shrink-0"
+          >
+            {OCCASION_STATUS_LABEL[occasion.status] ?? occasion.status}
+          </Badge>
+        </div>
+        <div className="flex items-center gap-4 text-[12px] text-warm-600">
+          <span className="flex items-center gap-1">
+            <Clock className="w-3.5 h-3.5 text-orange-500" />
+            {occasion.starts_at
+              ? new Date(occasion.starts_at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' })
+              : 'Chưa đặt giờ'}
+          </span>
+          {occasion.location && (
+            <span className="flex items-center gap-1">
+              <MapPin className="w-3.5 h-3.5 text-orange-500" />
+              {occasion.location}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1 flex-shrink-0">
+        <button
+          className="p-2 hover:bg-cream-100 rounded-card-sm transition-colors text-warm-600 hover:text-warm-900"
+          title="Chỉnh sửa"
+          onClick={() => toast('Chỉnh sửa dịp lễ sắp có! 🛠️')}
+        >
+          <Edit2 className="w-4 h-4" />
+        </button>
+        <button
+          className="p-2 hover:bg-error/10 rounded-card-sm transition-colors text-warm-400 hover:text-error"
+          title="Xoá"
+          onClick={() => { onDelete(occasion.id); toast.success('Đã xoá dịp lễ.'); }}
+        >
+          <Trash2 className="w-4 h-4" />
+        </button>
+      </div>
+    </div>
+  );
+}

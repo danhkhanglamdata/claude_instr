@@ -1,0 +1,153 @@
+import React from 'react';
+import { cn } from '../../../utils';
+
+import { useLiveSlideshowState } from './live-slideshow/use-live-slideshow-state';
+import { FloatingBackground } from './live-slideshow/FloatingBackground';
+import { LiveSlideshowHeader } from './live-slideshow/LiveSlideshowHeader';
+import { MediaSidebar } from './live-slideshow/MediaSidebar';
+import { BentoStage } from './live-slideshow/BentoStage';
+import { PolaroidStage } from './live-slideshow/PolaroidStage';
+import { MarqueeBar } from './live-slideshow/MarqueeBar';
+import { QrOverlay } from './live-slideshow/QrOverlay';
+import { ControlsOverlay } from './live-slideshow/ControlsOverlay';
+
+export interface MediaItem {
+  id: string;
+  type: 'image' | 'video' | 'text';
+  url?: string;
+  content?: string;
+  author: string;
+  timestamp: Date;
+  bgStyle?: string;
+}
+
+export interface FloatingItem extends MediaItem {
+  left: number;
+  size: number;
+  duration: number;
+  delay: number;
+}
+
+export interface LiveSlideshowProps {
+  eventTitle: string;
+  qrCodeUrl?: string | null;
+  initialMedia: MediaItem[];
+  isStandalone?: boolean;
+  hideSideImages?: boolean;
+  showQrCode?: boolean;
+  isTickerEnabled?: boolean;
+  tickerTexts?: string[];
+  layout?: 'bento' | 'polaroid' | 'mosaic' | 'waterfall' | 'split';
+  isPreview?: boolean;
+  slideSpeed?: number;
+}
+
+export const LiveSlideshow: React.FC<LiveSlideshowProps> = ({
+  eventTitle,
+  qrCodeUrl,
+  initialMedia,
+  isStandalone = false,
+  hideSideImages = false,
+  showQrCode = true,
+  isTickerEnabled = true,
+  tickerTexts = [
+    'Hãy quét mã QR để chia sẻ những khoảnh khắc tuyệt vời của bạn ngay bây giờ!',
+    'Gửi ảnh, video và lời chúc trực tiếp lên màn hình lớn'
+  ],
+  layout = 'bento',
+  isPreview = false,
+  slideSpeed = 6,
+}) => {
+  const [isFullScreen, setIsFullScreen] = React.useState(isStandalone);
+  const [showControls, setShowControls] = React.useState(!isPreview);
+  const [qrSize, setQrSize] = React.useState(isPreview ? 100 : 240);
+  const [qrPosition] = React.useState({ x: isPreview ? 12 : 30, y: isPreview ? 20 : 80 });
+
+  const { media, currentIndex, polaroidPile, floatingItems, isPaused, setIsPaused, isMuted, setIsMuted } =
+    useLiveSlideshowState({ initialMedia, layout: layout as 'bento' | 'polaroid' | 'mosaic' | 'waterfall' | 'split', slideSpeed, isPreview });
+
+  const containerRef = React.useRef<HTMLDivElement>(null);
+
+  const toggleFullScreen = () => {
+    if (isPreview) return;
+    if (!document.fullscreenElement) {
+      containerRef.current?.requestFullscreen();
+      setIsFullScreen(true);
+    } else {
+      document.exitFullscreen();
+      setIsFullScreen(false);
+    }
+  };
+
+  const activeMedia = media[currentIndex];
+
+  return (
+    <div
+      ref={containerRef}
+      className={cn(
+        "relative w-full bg-[#0a0a0a] overflow-hidden flex flex-col transition-all",
+        isFullScreen ? "h-screen" : "aspect-video rounded-[32px] shadow-2xl border-4 border-stone-800",
+        isPreview && "rounded-2xl border-2"
+      )}
+      onMouseMove={() => {
+        if (isPreview) return;
+        setShowControls(true);
+        const timeout = setTimeout(() => setShowControls(false), 3000);
+        return () => clearTimeout(timeout);
+      }}
+    >
+      <div className={cn(
+        "flex flex-col h-full w-full origin-top-left",
+        isPreview && "absolute top-0 left-0 w-[250%] h-[250%] scale-[0.4]"
+      )}>
+        <FloatingBackground floatingItems={floatingItems} hideSideImages={hideSideImages} />
+        <LiveSlideshowHeader eventTitle={eventTitle} />
+
+        <div className="relative flex-1 flex overflow-hidden">
+          {layout === 'bento' && !hideSideImages && (
+            <MediaSidebar media={media} currentIndex={currentIndex} position="left" isPreview={isPreview} />
+          )}
+
+          <div className="relative flex-1 flex items-center justify-center p-8 lg:p-12 min-w-0">
+            <div className="absolute inset-0 pointer-events-none">
+              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-primary/20 blur-[120px] rounded-full opacity-30 animate-pulse" />
+            </div>
+
+            {layout === 'polaroid' ? (
+              <PolaroidStage polaroidPile={polaroidPile} />
+            ) : (
+              <BentoStage activeMedia={activeMedia} />
+            )}
+          </div>
+
+          {layout === 'bento' && !hideSideImages && (
+            <MediaSidebar media={media} currentIndex={currentIndex} position="right" isPreview={isPreview} />
+          )}
+        </div>
+
+        <MarqueeBar isTickerEnabled={isTickerEnabled} tickerTexts={tickerTexts} />
+      </div>
+
+      {showQrCode && qrCodeUrl && (
+        <QrOverlay
+          qrCodeUrl={qrCodeUrl}
+          qrSize={qrSize}
+          qrPosition={qrPosition}
+          isPreview={isPreview}
+          onQrSizeChange={setQrSize}
+        />
+      )}
+
+      <ControlsOverlay
+        showControls={showControls}
+        isPaused={isPaused}
+        isMuted={isMuted}
+        isFullScreen={isFullScreen}
+        isPreview={isPreview}
+        onTogglePause={() => setIsPaused(!isPaused)}
+        onToggleMute={() => setIsMuted(!isMuted)}
+        onToggleFullScreen={toggleFullScreen}
+      />
+    </div>
+  );
+};

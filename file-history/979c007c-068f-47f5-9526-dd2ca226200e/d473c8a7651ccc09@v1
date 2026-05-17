@@ -1,0 +1,111 @@
+import { Event, Occasion, OccasionField, EventPermissions, EventStats, CreateEventPayload } from '../../types';
+import apiClient from './client';
+import { endpoints } from './endpoints';
+import { ENV } from '../../config/env';
+
+export type { Event, Occasion, OccasionField, EventPermissions, EventStats, CreateEventPayload };
+
+export const MOCK_EVENTS: Event[] = [
+  {
+    id: 'mock-1',
+    title: 'Tiệc Sinh Nhật 25 Tuổi',
+    subtitle: 'Chúc mừng tuổi mới',
+    slug: 'sinh-nhat-25',
+    event_type: 'birthday',
+    cover_image_url: null,
+    primary_color: '#FF6B35',
+    status: 'active',
+    starts_at: new Date().toISOString(),
+    ends_at: null,
+    location: 'TP. Hồ Chí Minh',
+    is_public: true,
+    settings: { allow_guest_view_all: true, auto_select_current_occasion: true, show_uploader_name: true, moderation_enabled: false, close_upload_at: null },
+    occasions: [],
+    media_count: 12,
+    qr_short_code: 'SN25',
+    qr_code_url: null,
+  },
+  {
+    id: 'mock-2',
+    title: 'Đám Cưới Linh & Minh',
+    subtitle: 'Happy Ending',
+    slug: 'cuoi-linh-minh',
+    event_type: 'wedding',
+    cover_image_url: null,
+    primary_color: '#FF6B35',
+    status: 'active',
+    starts_at: new Date(Date.now() + 86400000).toISOString(),
+    ends_at: null,
+    location: 'Nhà hàng XYZ',
+    is_public: true,
+    settings: { allow_guest_view_all: true, auto_select_current_occasion: true, show_uploader_name: true, moderation_enabled: false, close_upload_at: null },
+    occasions: [],
+    media_count: 48,
+    qr_short_code: 'CUOI2024',
+    qr_code_url: null,
+  },
+  {
+    id: 'mock-3',
+    title: 'Yearbook 2024',
+    subtitle: 'Kỷ niệm',
+    slug: 'yearbook-2024',
+    event_type: 'yearbook',
+    cover_image_url: null,
+    primary_color: '#FF6B35',
+    status: 'closed',
+    starts_at: new Date(Date.now() - 86400000 * 7).toISOString(),
+    ends_at: null,
+    location: 'Trường ĐH',
+    is_public: true,
+    settings: { allow_guest_view_all: true, auto_select_current_occasion: true, show_uploader_name: true, moderation_enabled: false, close_upload_at: null },
+    occasions: [],
+    media_count: 156,
+    qr_short_code: 'YB2024',
+    qr_code_url: null,
+  },
+];
+
+export const eventApi = {
+  getMyEvents: () => {
+    if (ENV.USE_MOCK || ENV.MOCK_FALLBACK) {
+      return Promise.resolve({ events: MOCK_EVENTS, total: MOCK_EVENTS.length });
+    }
+    return apiClient.get<{ events: Event[]; total: number }>(endpoints.events.list).then(r => r.data);
+  },
+
+  create: (d: CreateEventPayload) =>
+    apiClient.post<{ event: Event }>(endpoints.events.create, d).then(r => r.data),
+
+  update: (id: string, d: Partial<CreateEventPayload>) =>
+    apiClient.patch<{ event: Event }>(endpoints.events.update(id), d).then(r => r.data),
+
+  delete: (id: string) =>
+    apiClient.delete(endpoints.events.delete(id)).then(r => r.data),
+
+  getPermissions: (id: string) =>
+    apiClient.get<EventPermissions>(endpoints.events.permissions(id)).then(r => r.data),
+
+  getStats: (id: string) =>
+    apiClient.get<EventStats>(endpoints.events.stats(id)).then(r => r.data),
+
+  getQR: (id: string) =>
+    apiClient.get<{ short_code: string; full_url: string; qr_image_url: string | null; scan_count: number }>(
+      endpoints.events.qr(id)
+    ).then(r => r.data),
+
+  getPublic: (idOrSlug: string) =>
+    apiClient.get<{ event: Event }>(endpoints.events.public(idOrSlug)).then(r => r.data),
+
+  getByShortCode: (code: string) =>
+    apiClient.get<{ event: Event }>(endpoints.events.byShortCode(code)).then(r => r.data),
+
+  requestExport: (id: string, d: { format: 'zip' | 'pdf'; occasion_ids?: string[]; include_metadata: boolean }) =>
+    apiClient.post<{ job_id: string; status: string; estimated_seconds: number }>(
+      endpoints.events.export(id), d
+    ).then(r => r.data),
+
+  getExportStatus: (jobId: string) =>
+    apiClient.get<{ status: string; download_url?: string; expires_at?: string }>(
+      endpoints.events.exportStatus(jobId)
+    ).then(r => r.data),
+};

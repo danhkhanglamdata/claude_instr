@@ -1,0 +1,80 @@
+---
+name: Session Summary
+description: All session summaries - append only, never delete or overwrite
+type: discussion
+---
+
+## 2026-04-21 — Session 1: Project Setup + Deep Code Review
+
+### What Happened
+
+1. **Git & Dev Server Setup**
+   - Initialized git repo on `master` branch
+   - First commit: "feat: initial project setup — Memoraize frontend MVP"
+   - Started dev server at `localhost:3000`
+
+2. **Deep Code Review** (Ran 2 parallel agents)
+   - **Architecture Review:** 4.5/10 score
+   - **Design Review:** 4/10 score
+   - Results saved in `plans/reports/`
+
+### Review Results Summary
+
+#### Architecture Violations Found (Critical)
+
+| ID | File | Issue | Status |
+|----|------|-------|--------|
+| C1 | `auth.api.ts` | Uses setTimeout fake, no real HTTP calls | Open |
+| C2 | `EventNew.tsx` | Uses fake setTimeout for create | Open |
+| C3 | `EventPublic.tsx` | Imports mock directly, skips React Query | Open |
+| C4 | `EventModeration.tsx` | Local useState only, no server call | Open |
+| C5 | `EventSetup.tsx` | Reads from Zustand instead of React Query | Open |
+| C6 | `store/index.ts` | Zustand stores mock server data | Open |
+| C7 | `EventDetail.tsx` | Renders mockMedia directly | Open |
+| C10 | Feature gating | No FeatureSlot implemented anywhere | Open |
+
+#### Design Violations Found (Critical)
+
+| ID | Component | Issue | Status |
+|----|-----------|-------|--------|
+| C1 | `index.css` | @theme overrides tailwind.config.js with different values | Open |
+| C2 | `Button.tsx` | Uses rounded-button (12px), not 999px pill | Open |
+| C3 | `Input.tsx` | Height 48px, spec requires 50px | Open |
+| C4 | Dashboard/EventDetail/EventLiveshow | Full-page Loader2 spinners, not Skeleton | Open |
+| C5 | EventCard | Hardcoded hex colors (#F59E0B, #f9f8f7) | Open |
+
+#### Files Exceeding 200 LOC
+
+| File | Lines | Action |
+|------|-------|--------|
+| `EventDetail.tsx` | 1282 | Split into 6 components |
+| `EventNew.tsx` | 669 | Extract form logic |
+| `EventPublic.tsx` | 583 | Extract upload flow |
+| `LandingPage.tsx` | 543 | Extract sections |
+| `LiveSlideshow.tsx` | 416 | Consolidate duplicates |
+
+### Key Discussion: Mock Data Pattern
+
+**Question:** User asked - "Mock data is used in frontend-only project. Is that correct or wrong?"
+
+**Explanation:**
+- ✅ Mock data is CORRECT when: Component → Hook (useQuery) → Service (apiClient) → MSW interceptor → Mock Response
+- ❌ Mock data is WRONG when: Component imports mock directly, bypassing hook and service layer
+
+**Current state:** Project has both patterns - some pages use React Query correctly (Dashboard), others import mock directly (EventPublic).
+
+### User Questions & Answers
+
+**Q1:** About mock data usage - explained architecture pattern
+**Q2:** About coding level - set to 1 (Junior) for better explanations
+
+### Notes for Next Session
+
+- [ ] Read this file BEFORE starting any work
+- [ ] All questions/answers must be recorded here
+- [ ] Fix architecture violations (C1-C10) - priority decision needed
+- [ ] Fix design violations - priority decision needed
+
+---
+
+**Last Updated:** 2026-04-21 22:40 UTC+7

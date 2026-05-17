@@ -1,0 +1,8 @@
+hãy đọc commit mới nhất của bạn đồng thời đọc sessionlog trong /memory để biết trước đó đã làm gì , đừng làm gì thừa nhé , tập trung nhớ lại việc ở session trước đó và sẽ tiếp tục công việc 
+
+ở session trước chúng ta đã xây dựng tài liệu mang tính chất đặc tả cho Backend để tiếp tục xây dựng hoàn thiện cho sản phẩm , bạn đã tìm hiểu từ FE rồi mới viết xong các tài liệu BE này , bây giờ tôi muốn bạn bổ sung thêm vào tài liệu BE đấy để hoàn thiện nốt , trong tài liệu BE đã tạo thì ở trong đó có đề cập đến các NON-GOALS v1. , tức là công việc làm sau , nhưng tôi muốn là sẽ thông nhất tài liệu tổng thể cho backend luôn , bằng việc đưa nốt các task này vào , để làm tổng thể , sau đấy khi đi vào chi tiết , lên plan thực hiện từng việc , từng phase chúng ta sẽ làm theo 
+
+bạn hãy đọc file này C:\Users\Admin\joynap-project\codex_docs\backend-deferred-features.md , để tiết kiệm context uiwndow , đây chính là phần brainstorm cho các non-goals v1 bạn đã đề cập , tôi muốn là sẽ bổ sung vào backend-requirement và roadmap tổng thể dự án để hoàn thiện tài liệu đặc tả backend cho dự án , để sau đó chỉ việc tập trung xây dựng sản phẩm 
+
+còn ở commit cuối bạn có các câu hỏi về các config , env hay tài khoản của các 
+postgresql , sepay , ... thì trong quá trình thựuc hiện , đi sâu lúc đấy nếu cần tôi sẽ đưa nhé 

@@ -1,0 +1,25 @@
+import React from 'react';
+import { motion } from 'motion/react';
+import { Link } from 'react-router-dom';
+import { Button } from '../../../../../components/ui/Button';
+import { Plus } from 'lucide-react';
+
+export const DashboardEmptyState: React.FC = () => (
+  <motion.div
+    initial={{ opacity: 0, y: 20 }}
+    animate={{ opacity: 1, y: 0 }}
+    transition={{ duration: 0.5 }}
+    className="bg-cream-100 rounded-card border border-cream-200 shadow-card p-16 text-center col-span-full"
+  >
+    <div className="text-5xl mb-6">📅</div>
+    <h3 className="text-[20px] font-black text-warm-900 mb-2">Chưa có sự kiện nào</h3>
+    <p className="text-[14px] text-warm-600 mb-8 max-w-xs mx-auto">
+      Tạo sự kiện đầu tiên và chia sẻ QR để bạn bè cùng gửi ảnh!
+    </p>
+    <Link to="/events/new">
+      <Button leftIcon={<Plus className="w-4 h-4" />} size="md" className="rounded-pill shadow-btn-primary">
+        Tạo sự kiện ngay
+      </Button>
+    </Link>
+  </motion.div>
+);

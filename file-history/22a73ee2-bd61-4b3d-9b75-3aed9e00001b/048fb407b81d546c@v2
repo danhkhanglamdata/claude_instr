@@ -1,0 +1,45 @@
+import React from 'react';
+import { useParams, Navigate } from 'react-router-dom';
+import { useMyEvents } from '../../../../hooks/api/useEvents';
+import { useLiveEventMedia } from '../../../../hooks/api/useLiveEventMedia';
+import { LiveSlideshow } from '../../components/LiveSlideshow';
+
+export default function EventLiveshow() {
+  const { id } = useParams();
+  const { data, isLoading } = useMyEvents();
+  const { media: liveMedia } = useLiveEventMedia(id);
+  const events = data?.events || [];
+  const event = events.find(e => e.id === id || e.slug === id) || events[0];
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-black flex items-center justify-center">
+        <div className="space-y-4 w-64">
+          <div className="skeleton h-48 rounded-2xl" style={{ background: '#1a1a1a' }} />
+          <div className="skeleton h-32 rounded-2xl" style={{ background: '#1a1a1a' }} />
+        </div>
+      </div>
+    );
+  }
+
+  if (!event) {
+    return <Navigate to="/dashboard" />;
+  }
+
+  return (
+    <div className="fixed inset-0 bg-black z-[9999]">
+      <LiveSlideshow 
+        isStandalone={true}
+        eventTitle={event.title}
+        qrCodeUrl={event.qr_code_url || `https://api.qrserver.com/v1/create-qr-code/?size=400x400&data=${window.location.origin}/e/${event.qr_short_code}`}
+        initialMedia={liveMedia}
+        hideSideImages={event.settings.hide_side_images_on_liveshow}
+        showQrCode={event.settings.show_qr_on_liveshow}
+        isTickerEnabled={event.settings.is_ticker_enabled}
+        tickerTexts={event.settings.ticker_texts}
+        layout={event.settings.liveshow_style}
+        slideSpeed={event.settings.liveshow_speed}
+      />
+    </div>
+  );
+}

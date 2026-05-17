@@ -1,0 +1,159 @@
+import React from 'react';
+import { useParams, Link, useSearchParams } from 'react-router-dom';
+import { HostLayout } from '../../../../components/layout/HostLayout';
+import { useMyEvents, useUpdateEvent } from '../../../../hooks/api/useEvents';
+import { Button } from '../../../../components/ui/Button';
+import { toast } from 'react-hot-toast';
+
+// Sub-components
+import { EventDetailHeader } from '../../components/event-detail/EventDetailHeader';
+import { EventDetailTabs, EventDetailTab } from '../../components/event-detail/EventDetailTabs';
+import { OverviewTab } from '../../components/event-detail/OverviewTab';
+import { PhotosTab } from '../../components/event-detail/PhotosTab';
+import { GuestsTab } from '../../components/event-detail/GuestsTab';
+import { ModerationTab } from '../../components/event-detail/ModerationTab';
+
+// Settings tab content (kept inline — extracted to EventSetup for full-page use)
+import { SettingsTabContent } from '../../components/event-detail/SettingsTabContent';
+
+// Liveshow
+import { LiveSlideshow } from '../../components/LiveSlideshow';
+
+const VALID_TABS: EventDetailTab[] = ['overview', 'photos', 'guests', 'moderation', 'liveshow', 'settings'];
+
+export default function EventDetail() {
+  const { id }                          = useParams<{ id: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const { data, isLoading }       = useMyEvents();
+  const events                    = data?.events ?? [];
+  const event                     = events.find(e => e.id === id || e.slug === id) ?? events[0];
+  const updateEvent               = useUpdateEvent(event?.id ?? '');
+
+  // Read tab from URL; default to photos
+  const urlTab = searchParams.get('tab') as EventDetailTab | null;
+  const [activeTab, setActiveTab] = React.useState<EventDetailTab>(
+    urlTab && VALID_TABS.includes(urlTab) ? urlTab : 'overview'
+  );
+
+  // Sync tab changes to URL
+  React.useEffect(() => {
+    setSearchParams(prev => { prev.set('tab', activeTab); return prev; }, { replace: true });
+  }, [activeTab]);
+
+  // Keep tab in sync when URL changes externally (back/forward)
+  React.useEffect(() => {
+    if (urlTab && VALID_TABS.includes(urlTab) && urlTab !== activeTab) {
+      setActiveTab(urlTab);
+    }
+  }, [urlTab]);
+
+  // Loading state — header skeleton + tab skeleton
+  if (isLoading) {
+    return (
+      <HostLayout>
+        <div className="max-w-[1200px] mx-auto px-6 py-8">
+          <EventDetailHeader event={undefined} isLoading={true} />
+          <div className="flex gap-6 border-b border-cream-200 mb-6">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="w-20 h-8 rounded-full skeleton" />
+            ))}
+          </div>
+          <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
+            {Array.from({ length: 12 }).map((_, i) => (
+              <div key={i} className="aspect-square rounded-card-sm skeleton" />
+            ))}
+          </div>
+        </div>
+      </HostLayout>
+    );
+  }
+
+  // Not found
+  if (!event) {
+    return (
+      <HostLayout>
+        <div className="flex flex-col items-center justify-center py-24 gap-4 text-center">
+          <span className="text-5xl">🔍</span>
+          <h2 className="text-heading-lg text-warm-900 font-bold">Không tìm thấy sự kiện</h2>
+          <p className="text-body-md text-warm-600">Sự kiện có thể đã bị xoá hoặc bạn không có quyền truy cập.</p>
+          <Link to="/dashboard">
+            <Button variant="primary" className="rounded-pill mt-2">Quay lại Dashboard</Button>
+          </Link>
+        </div>
+      </HostLayout>
+    );
+  }
+
+  // Pending count for moderation badge — derive from event media_count when available
+  // TODO: replace with real pending count from useEventMedia pending query
+  const mediaPending = 0;
+
+  return (
+    <HostLayout>
+      <div className="max-w-[1200px] mx-auto px-4 md:px-6 py-6 md:py-8">
+        {/* Header with cover, status, title, action buttons */}
+        <EventDetailHeader event={event} isLoading={false} />
+
+        {/* Tab navigation */}
+        <EventDetailTabs
+          active={activeTab}
+          onChange={setActiveTab}
+          mediaCount={event.media_count}
+          mediaPending={mediaPending}
+        />
+
+        {/* Tab content */}
+        <div className="animate-in fade-in slide-in-from-bottom-2 duration-300">
+          {activeTab === 'overview' && (
+            <OverviewTab event={event} />
+          )}
+
+          {activeTab === 'photos' && (
+            <PhotosTab eventId={event.id} />
+          )}
+
+          {activeTab === 'guests' && (
+            <GuestsTab eventId={event.id} />
+          )}
+
+          {activeTab === 'moderation' && (
+            <ModerationTab eventId={event.id} />
+          )}
+
+          {activeTab === 'liveshow' && (
+            <div className="flex flex-col items-center gap-6">
+              <div className="w-full max-w-4xl aspect-video rounded-[2rem] overflow-hidden border-4 border-warm-900 shadow-2xl bg-black">
+                <LiveSlideshow
+                  eventTitle={event.title}
+                  qrCodeUrl={event.qr_code_url}
+                  initialMedia={[]}
+                  isPreview={true}
+                  slideSpeed={5}
+                />
+              </div>
+              <Link to={`/liveshow/${event.id}`} target="_blank">
+                <Button variant="primary" className="rounded-pill">
+                  Mở Liveshow toàn màn hình
+                </Button>
+              </Link>
+            </div>
+          )}
+
+          {activeTab === 'settings' && (
+            <SettingsTabContent
+              event={event}
+              onSave={(fields) => {
+                // updateEvent.mutate types match Partial<CreateEventPayload>
+                updateEvent.mutate(fields as any, {
+                  onSuccess: () => toast.success('Đã lưu thay đổi ✅'),
+                  onError:   () => toast.error('Lưu không thành công 😅'),
+                });
+              }}
+            />
+          )}
+        </div>
+      </div>
+    </HostLayout>
+  );
+}

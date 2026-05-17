@@ -1,0 +1,329 @@
+import React from 'react';
+import { useParams } from 'react-router-dom';
+import { HostLayout } from '../../../../components/layout/HostLayout';
+import { Button } from '../../../../components/ui/Button';
+import { Check, X, Eye, Heart, ShieldAlert } from 'lucide-react';
+import { cn } from '../../../../utils';
+import { toast } from 'react-hot-toast';
+import { useEventMedia, useApproveMedia, useRejectMedia } from '../../../../hooks/api/useMedia';
+import { mediaApi } from '../../../../services/api/media.api';
+import { useQueryClient } from '@tanstack/react-query';
+import { Media } from '../../../../types';
+
+// Full-page moderation view (accessible directly via /events/:id/moderation route)
+// Uses the same real useEventMedia hook as ModerationTab component
+
+export default function EventModeration() {
+  const { id = '' }  = useParams<{ id: string }>();
+  const qc           = useQueryClient();
+
+  const { data, isLoading, isError, refetch } =
+    useEventMedia(id, { moderation_status: 'pending' });
+
+  // Use hooks for single-item approve/reject (handles invalidation + toasts)
+  const approveMedia = useApproveMedia(id);
+  const rejectMedia  = useRejectMedia(id);
+
+  const pendingItems: Media[] = React.useMemo(
+    () => data?.pages.flatMap(p => p.media ?? []) ?? [],
+    [data]
+  );
+
+  const [selectedId, setSelectedId] = React.useState<string | null>(null);
+
+  // Auto-select first item when data loads
+  React.useEffect(() => {
+    if (pendingItems.length > 0 && !selectedId) {
+      setSelectedId(pendingItems[0].id);
+    }
+  }, [pendingItems, selectedId]);
+
+  const selectedItem = pendingItems.find(m => m.id === selectedId) ?? null;
+
+  const invalidate = () =>
+    qc.invalidateQueries({ queryKey: ['media', 'event', id] });
+
+  const handleApprove = (mediaId: string) => {
+    const idx  = pendingItems.findIndex(m => m.id === mediaId);
+    const next = pendingItems[idx + 1] ?? pendingItems[idx - 1] ?? null;
+    approveMedia.mutate(mediaId, {
+      onSuccess: () => setSelectedId(next?.id ?? null),
+    });
+  };
+
+  const handleReject = (mediaId: string) => {
+    const idx  = pendingItems.findIndex(m => m.id === mediaId);
+    const next = pendingItems[idx + 1] ?? pendingItems[idx - 1] ?? null;
+    rejectMedia.mutate({ mediaId }, {
+      onSuccess: () => setSelectedId(next?.id ?? null),
+    });
+  };
+
+  // Bulk operations still call the service directly — no single-item hook covers batches
+  const handleApproveAll = async () => {
+    await Promise.allSettled(pendingItems.map(m => mediaApi.approve(m.id)));
+    toast.success(`Đã duyệt ${pendingItems.length} ảnh 🎉`);
+    setSelectedId(null);
+    invalidate();
+  };
+
+  const handleRejectAll = async () => {
+    await Promise.allSettled(pendingItems.map(m => mediaApi.reject(m.id)));
+    toast.success(`Đã từ chối ${pendingItems.length} ảnh.`);
+    setSelectedId(null);
+    invalidate();
+  };
+
+  // ── Loading ──────────────────────────────────────────────────────────────
+  if (isLoading) {
+    return (
+      <HostLayout>
+        <div className="flex items-center justify-between mb-8">
+          <div className="space-y-2">
+            <div className="w-48 h-8 rounded-card-sm skeleton" />
+            <div className="w-72 h-4 rounded-full skeleton" />
+          </div>
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 h-[calc(100vh-250px)]">
+          <div className="lg:col-span-5 bg-white rounded-3xl border border-cream-200 shadow-card overflow-hidden">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="flex items-center gap-4 p-3 border-b border-cream-200">
+                <div className="w-16 h-16 rounded-card-sm skeleton flex-shrink-0" />
+                <div className="flex-1 space-y-2">
+                  <div className="w-32 h-4 rounded-full skeleton" />
+                  <div className="w-20 h-3 rounded-full skeleton" />
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="lg:col-span-7 bg-white rounded-3xl border border-cream-200 shadow-card skeleton" />
+        </div>
+      </HostLayout>
+    );
+  }
+
+  // ── Error ────────────────────────────────────────────────────────────────
+  if (isError) {
+    return (
+      <HostLayout>
+        <div className="flex flex-col items-center gap-4 py-24 text-center">
+          <span className="text-5xl">😅</span>
+          <p className="text-heading-md text-warm-900 font-bold">Không tải được danh sách chờ duyệt</p>
+          <Button variant="outline" className="rounded-pill" onClick={() => refetch()}>
+            Thử lại
+          </Button>
+        </div>
+      </HostLayout>
+    );
+  }
+
+  return (
+    <HostLayout>
+      {/* Page header */}
+      <div className="flex items-center justify-between mb-8">
+        <div>
+          <h1 className="text-heading-xl text-warm-900 font-[900] mb-1 flex items-center gap-3">
+            <ShieldAlert className="w-7 h-7 text-orange-500" />
+            Kiểm duyệt ảnh
+            <span className="inline-flex items-center justify-center min-w-[28px] h-7 px-2 rounded-pill bg-orange-500 text-white text-[13px] font-black">
+              {pendingItems.length}
+            </span>
+          </h1>
+          <p className="text-body-md text-warm-600">
+            Chỉ những ảnh được duyệt mới hiển thị trên album công khai.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="rounded-pill border-cream-200 text-warm-600"
+            onClick={handleApproveAll}
+            disabled={pendingItems.length === 0}
+          >
+            Duyệt tất cả
+          </Button>
+          <Button
+            variant="danger"
+            size="sm"
+            className="rounded-pill"
+            onClick={handleRejectAll}
+            disabled={pendingItems.length === 0}
+          >
+            Từ chối tất cả
+          </Button>
+        </div>
+      </div>
+
+      {/* Empty state */}
+      {pendingItems.length === 0 && (
+        <div className="flex flex-col items-center gap-4 py-24 text-center">
+          <span className="text-5xl">🎉</span>
+          <p className="text-heading-md text-warm-900 font-bold">Không có ảnh chờ duyệt</p>
+          <p className="text-body-md text-warm-600">Tất cả ảnh đã được xử lý xong!</p>
+        </div>
+      )}
+
+      {/* Split-pane layout */}
+      {pendingItems.length > 0 && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 h-[calc(100vh-250px)]">
+          {/* List pane */}
+          <div className="lg:col-span-5 bg-white rounded-3xl border border-cream-200 shadow-card overflow-hidden flex flex-col">
+            <div className="p-4 border-b border-cream-200 flex gap-4">
+              <button className="text-[13px] font-bold text-orange-500 border-b-2 border-orange-500 pb-2">
+                Chờ duyệt ({pendingItems.length})
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-2 space-y-1">
+              {pendingItems.map(item => (
+                <div
+                  key={item.id}
+                  onClick={() => setSelectedId(item.id)}
+                  className={cn(
+                    'flex items-center gap-4 p-3 rounded-2xl cursor-pointer transition-all',
+                    selectedId === item.id
+                      ? 'bg-orange-50 border border-orange-100'
+                      : 'hover:bg-cream-50 border border-transparent'
+                  )}
+                >
+                  {/* Thumbnail */}
+                  <div className="w-16 h-16 rounded-card-sm overflow-hidden flex-shrink-0 bg-cream-100 flex items-center justify-center">
+                    {item.mime_type === 'text/plain' ? (
+                      <Heart className="w-6 h-6 text-warm-400" />
+                    ) : (
+                      <img
+                        src={item.r2_url}
+                        className="w-full h-full object-cover"
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        loading="lazy"
+                      />
+                    )}
+                  </div>
+
+                  {/* Meta */}
+                  <div className="flex-1 min-w-0">
+                    <p className="font-bold text-[13px] text-warm-900 truncate">
+                      {item.display_name || 'Ẩn danh'}
+                    </p>
+                    <p className="text-[11px] text-warm-600 mt-0.5 italic line-clamp-1">
+                      {item.mime_type === 'text/plain'
+                        ? item.caption
+                        : `Đã gửi ${item.mime_type.startsWith('video') ? 'video' : 'ảnh'}`}
+                    </p>
+                  </div>
+
+                  {/* Quick actions */}
+                  <div className="flex gap-1 flex-shrink-0">
+                    <button
+                      onClick={e => { e.stopPropagation(); handleApprove(item.id); }}
+                      disabled={approveMedia.isPending || rejectMedia.isPending}
+                      className="p-2 bg-success/10 text-success-dark rounded-lg hover:bg-success/20 transition-colors disabled:opacity-50"
+                      title="Duyệt"
+                    >
+                      <Check className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={e => { e.stopPropagation(); handleReject(item.id); }}
+                      disabled={approveMedia.isPending || rejectMedia.isPending}
+                      className="p-2 bg-error/10 text-error-dark rounded-lg hover:bg-error/20 transition-colors disabled:opacity-50"
+                      title="Từ chối"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Preview pane */}
+          <div className="lg:col-span-7 bg-white rounded-3xl border border-cream-200 shadow-card overflow-hidden flex flex-col">
+            {selectedItem ? (
+              <>
+                {/* Media preview */}
+                <div className="flex-1 bg-warm-900 flex items-center justify-center p-8 relative min-h-0">
+                  {selectedItem.mime_type === 'text/plain' ? (
+                    <div className="w-full max-w-md aspect-square bg-[#1a1a1a] rounded-3xl flex items-center justify-center p-12 text-center shadow-2xl border border-white/5">
+                      <p className="text-white text-xl font-medium italic leading-relaxed">
+                        "{selectedItem.caption}"
+                      </p>
+                    </div>
+                  ) : (
+                    <img
+                      src={selectedItem.r2_url}
+                      className="max-w-full max-h-full object-contain rounded-lg shadow-2xl"
+                      alt=""
+                      referrerPolicy="no-referrer"
+                    />
+                  )}
+                  <div className="absolute top-4 left-4">
+                    <span className="px-3 py-1 bg-white/90 backdrop-blur-sm text-warm-900 text-[11px] font-bold rounded-pill shadow-sm">
+                      Xem trước
+                    </span>
+                  </div>
+                </div>
+
+                {/* Detail + action */}
+                <div className="p-6 space-y-5 flex-shrink-0">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="text-heading-md text-warm-900 font-bold">
+                        {selectedItem.display_name || 'Người dùng ẩn danh'}
+                      </h3>
+                      <p className="text-body-md text-warm-600">
+                        Gửi lúc:{' '}
+                        <span className="font-bold text-warm-900">
+                          {new Date(selectedItem.uploaded_at).toLocaleString('vi-VN')}
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+
+                  {selectedItem.caption && selectedItem.mime_type !== 'text/plain' && (
+                    <div className="p-4 rounded-2xl bg-orange-50 border border-orange-100 italic text-warm-600 text-[13px]">
+                      "{selectedItem.caption}"
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <Button
+                      variant="outline"
+                      className="h-14 text-lg text-error border-error/30 hover:bg-error/5 rounded-2xl"
+                      leftIcon={<X className="w-5 h-5" />}
+                      onClick={() => handleReject(selectedItem.id)}
+                      disabled={approveMedia.isPending || rejectMedia.isPending}
+                    >
+                      Từ chối
+                    </Button>
+                    <Button
+                      variant="primary"
+                      className="h-14 text-lg rounded-2xl"
+                      leftIcon={<Check className="w-5 h-5" />}
+                      onClick={() => handleApprove(selectedItem.id)}
+                      disabled={approveMedia.isPending || rejectMedia.isPending}
+                    >
+                      Duyệt ảnh này
+                    </Button>
+                  </div>
+                </div>
+              </>
+            ) : (
+              /* Nothing selected */
+              <div className="flex-1 flex flex-col items-center justify-center text-center p-12 gap-4">
+                <div className="w-20 h-20 bg-cream-100 rounded-full flex items-center justify-center">
+                  <Eye className="w-10 h-10 text-cream-200" />
+                </div>
+                <h3 className="text-heading-md text-warm-900 font-bold">Chọn một ảnh để xem</h3>
+                <p className="text-body-md text-warm-600 max-w-xs">
+                  Nhấn vào ảnh bên trái để xem chi tiết và thực hiện kiểm duyệt.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </HostLayout>
+  );
+}

@@ -1,0 +1,34 @@
+---
+title: Overview Tab Live Previews
+status: in_progress
+progress: 0%
+priority: high
+created: 2026-05-13
+blockedBy: []
+blocks: []
+---
+
+# Overview Tab Live Previews
+
+## Overview
+
+Nâng cấp OverviewTab để hiển thị preview sống động của sự kiện thật:
+
+- **DigitalAlbumCard**: Layout QR trái + phone mockup phải, phone cycling 5s landing ↔ 5s gallery với ảnh thật approved
+- **PhotoWallCard**: TV frame + LiveSlideshow embed với ảnh thật approved (không realtime)
+- **MobilePreview**: Thêm `photos` prop để hiển thị real photos trong grid mode
+- **Bug fix**: `useLiveSlideshowState` simulation bỏ qua `isPreview` guard → cần sửa
+
+## Phases
+
+| Phase | File | Status |
+|-------|------|--------|
+| [1 - Fix simulation guard](phase-01-fix-simulation-guard.md) | `use-live-slideshow-state.ts` | pending |
+| [2 - Extend MobilePreview](phase-02-extend-mobile-preview.md) | `MobilePreview.tsx` | pending |
+| [3 - Update OverviewTab](phase-03-update-overview-tab.md) | `OverviewTab.tsx` | pending |
+
+## Key Dependencies
+
+- `useEventMedia(eventId, { moderation_status: 'approved' })` — fetch trang 1 (≤20 items)
+- `LiveSlideshow` props: `initialMedia`, `isPreview=true`, `isStandalone=false`
+- `Media` → `MediaItem` mapping: `r2_url→url`, `display_name→author`, `uploaded_at→timestamp`

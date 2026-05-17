@@ -1,0 +1,329 @@
+/**
+ * Axios mock adapter for mocking API calls during UI/UX testing.
+ * Uses axios-mock-adapter to intercept requests at the axios level.
+ */
+
+import AxiosMockAdapter from 'axios-mock-adapter';
+import apiClient from '../api/client';
+import { mockEvents } from './events';
+import { mockMedia, mockPendingMedia } from './media';
+
+const mockUser = { id: 'user-001', email: 'demo@memoraize.vn', full_name: 'Nguyễn Minh Anh', avatar_url: null, locale: 'vi' };
+
+const mockExportJobs = new Map<string, { status: string; download_url?: string; expires_at?: string }>();
+const mockPendingUploads = new Map<string, string>();
+
+function generateId(prefix: string) {
+  return `${prefix}-${Math.random().toString(36).substring(2, 9)}`;
+}
+
+/**
+ * Resolve a valid occasion ID for an upload flow.
+ * - If the provided occasionId is a real occasion belonging to some event, use it.
+ * - Otherwise, find the first active occasion for the event identified by
+ *   occasionId-as-eventId fallback lookup, or default to occ-001.
+ * This handles default-album mode where the URL occasionId is a placeholder
+ * (e.g. "default") or empty, and the actual occasion lives on the event.
+ */
+function resolveOccasionId(occasionId: string): string {
+  const VALID_PLACEHOLDERS = ['default', 'default-album', ''];
+  if (!VALID_PLACEHOLDERS.includes(occasionId)) {
+    // Looks like a real occasion ID — verify it actually belongs to an event
+    const found = mockEvents.flatMap(e => e.occasions).find(o => o.id === occasionId);
+    if (found) return occasionId;
+  }
+  // Fall back: first active occasion from evt-001 (wedding event), then evt-002
+  for (const event of mockEvents) {
+    const active = event.occasions.find(o => o.status === 'active') ?? event.occasions[0];
+    if (active) return active.id;
+  }
+  return 'occ-001';
+}
+
+let mock: InstanceType<typeof AxiosMockAdapter> | null = null;
+
+export function startMock() {
+  if (mock) return;
+  mock = new AxiosMockAdapter(apiClient, { delayResponse: 100 });
+
+  // Auth
+  mock.onPost('/api/auth/login').reply(200, { user: mockUser, access_token: `mock-at-${Date.now()}`, refresh_token: `mock-rt-${Date.now()}` });
+  mock.onPost('/api/auth/register').reply(201, { user: mockUser, access_token: `mock-at-${Date.now()}`, refresh_token: `mock-rt-${Date.now()}` });
+  mock.onGet('/api/auth/me').reply(200, { user: mockUser });
+  mock.onPost('/api/auth/logout').reply(200, { success: true });
+  mock.onPost('/api/auth/refresh').reply(200, { access_token: `mock-at-${Date.now()}`, refresh_token: `mock-rt-${Date.now()}` });
+
+  // Auth - forgot/reset password (mock)
+  mock.onPost('/api/auth/forgot-password').reply(200, { message: 'Đã gửi email đặt lại mật khẩu.' });
+  mock.onPost('/api/auth/verify-reset-code').reply(200, { valid: true });
+  mock.onPost('/api/auth/reset-password').reply(200, { message: 'Đặt lại mật khẩu thành công.' });
+  mock.onPost('/api/auth/resend-verification').reply(200, { message: 'Đã gửi lại email xác thực.' });
+  mock.onPost('/api/auth/verify-email').reply(200, { message: 'Xác thực email thành công.' });
+
+  // Events list
+  mock.onGet('/api/events').reply(() => [200, { events: mockEvents, total: mockEvents.length }]);
+
+  // Create event
+  mock.onPost('/api/events').reply((config) => {
+    const body = JSON.parse(config.data || '{}');
+    const newEvent = {
+      id: generateId('evt'),
+      status: 'active',
+      media_count: 0,
+      storage_used_bytes: 0,
+      qr_short_code: Math.random().toString(36).substring(2, 8),
+      occasions: [],
+      subscription: { plan_name: 'free', expires_at: new Date(Date.now() + 30 * 86400000).toISOString() },
+      slug: `event-${generateId('')}`,
+      ...body,
+    };
+    mockEvents.push(newEvent);
+    return [201, { event: newEvent }];
+  });
+
+  // Event detail (GET/PATCH/DELETE) — exclude sub-routes
+  mock.onGet(/\/api\/events\/[^/]+$/).reply((config) => {
+    const id = config.url!.split('/')[3];
+    const event = mockEvents.find(e => e.id === id || e.slug === id);
+    if (!event) return [404, { error: 'Not found' }];
+    return [200, { event }];
+  });
+
+  mock.onPatch(/\/api\/events\/[^/]+$/).reply((config) => {
+    const id = config.url!.split('/')[3];
+    const body = JSON.parse(config.data || '{}');
+    const idx = mockEvents.findIndex(e => e.id === id || e.slug === id);
+    if (idx === -1) return [404, { error: 'Not found' }];
+    Object.assign(mockEvents[idx], body);
+    return [200, { event: mockEvents[idx] }];
+  });
+
+  mock.onDelete(/\/api\/events\/[^/]+$/).reply((config) => {
+    const id = config.url!.split('/')[3];
+    const idx = mockEvents.findIndex(e => e.id === id || e.slug === id);
+    if (idx === -1) return [404, { error: 'Not found' }];
+    mockEvents.splice(idx, 1);
+    return [200, { success: true }];
+  });
+
+  // Guests list per event (defense-in-depth — guest.api.ts short-circuits via ENV.MOCK_FALLBACK, but interceptor covers anything else calling this URL)
+  mock.onGet(/\/api\/events\/[^/]+\/guests$/).reply(() => [200, {
+    guests: [
+      { id: 'g1', name: 'Nguyễn Văn A', role: 'guest', photo_count: 5, last_active_at: new Date().toISOString(), initials: 'NA' },
+      { id: 'g2', name: 'Trần Thị B', role: 'collaborator', photo_count: 12, last_active_at: new Date().toISOString(), initials: 'TT' },
+      { id: 'g3', name: 'Anonymous', role: 'anonymous', photo_count: 2, last_active_at: null, initials: 'AN' },
+    ],
+    total: 3,
+    stats: { total: 3, online: 1, collaborators: 1 },
+  }]);
+
+  // OAuth Google fallback — button triggers window.location redirect; return 503 so any accidental calls fail gracefully
+  mock.onGet('/api/auth/oauth2/google').reply(503, { error: 'OAuth không khả dụng trong demo' });
+  mock.onPost('/api/auth/oauth2/google').reply(503, { error: 'OAuth không khả dụng trong demo' });
+
+  /**
+   * Note: axios-mock-adapter matches the URL path WITHOUT query string.
+   * A pattern ending in `$` still matches `?page=...&per_page=...` calls.
+   * e.g., `/\/api\/events\/[^/]+\/media$/` matches `/api/events/abc/media?page=1`.
+   */
+
+  // Event QR
+  mock.onGet(/\/api\/events\/[^/]+\/qr$/).reply((config) => {
+    const id = config.url!.split('/')[3];
+    const event = mockEvents.find(e => e.id === id);
+    return [200, {
+      short_code: event?.qr_short_code || 'mock-code',
+      full_url: `${typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000'}/e/${event?.qr_short_code || 'mock'}`,
+      qr_image_url: null,
+      scan_count: 0,
+    }];
+  });
+
+  // Short code lookup
+  mock.onGet(/\/api\/e\/([^/]+)$/).reply((config) => {
+    const code = config.url!.split('/').pop();
+    const event = mockEvents.find(e => e.qr_short_code === code);
+    if (!event) return [404, { error: 'Not found' }];
+    return [200, { event }];
+  });
+
+  // Occasion media (paginated) — đọc từ config.params vì Axios gửi params riêng
+  mock.onGet(/\/api\/occasions\/[^/]+\/media$/).reply((config) => {
+    const page = Number(config.params?.page ?? 1);
+    const perPage = Number(config.params?.per_page ?? 20);
+    const start = (page - 1) * perPage;
+    const paginated = mockMedia.slice(start, start + perPage);
+    const total = mockMedia.length;
+    const total_pages = Math.ceil(total / perPage);
+    return [200, {
+      media: paginated,
+      pagination: { page, per_page: perPage, total, total_pages }
+    }];
+  });
+
+  // Event media
+  mock.onGet(/\/api\/events\/[^/]+\/media$/).reply((config) => {
+    const modStatus = config.params?.moderation_status;
+    const page = Number(config.params?.page ?? 1);
+    const perPage = Number(config.params?.per_page ?? 20);
+    const source = modStatus === 'pending' ? mockPendingMedia : mockMedia;
+    const start = (page - 1) * perPage;
+    const paginated = source.slice(start, start + perPage);
+    const total_pages = Math.ceil(source.length / perPage);
+    return [200, { media: paginated, pagination: { page, per_page: perPage, total: source.length, total_pages } }];
+  });
+
+  // Get occasions for an event
+  mock.onGet(/\/api\/events\/[^/]+\/occasions$/).reply((config) => {
+    const id = config.url!.split('/')[3];
+    const event = mockEvents.find(e => e.id === id);
+    return [200, { occasions: event?.occasions ?? [] }];
+  });
+
+  // Presign upload — resolves occasion from URL param or falls back to first valid occasion for the event
+  mock.onPost(/\/api\/occasions\/[^/]+\/upload\/presign$/).reply((config) => {
+    const occasionIdFromUrl = config.url!.split('/')[3];
+    const body = JSON.parse(config.data || '{}');
+    // Determine effective occasionId — if placeholder/invalid, find first valid occasion for this event
+    const effectiveOccasionId = resolveOccasionId(occasionIdFromUrl);
+    const mediaId = generateId('media');
+    mockPendingUploads.set(mediaId, body.mime_type || 'application/octet-stream');
+    return [200, {
+      media_id: mediaId,
+      presigned_url: `https://mock-r2.memoraize.vn/upload/${mediaId}?signature=${Date.now()}`,
+      presigned_method: 'PUT',
+      expires_at: new Date(Date.now() + 3600000).toISOString(),
+      required_headers: { 'Content-Type': body.mime_type || 'application/octet-stream' },
+    }];
+  });
+
+  // Confirm upload — resolves occasion from body.occasion_id or falls back to first valid occasion
+  mock.onPost(/\/api\/occasions\/[^/]+\/upload\/confirm$/).reply((config) => {
+    const occasionIdFromUrl = config.url!.split('/')[3];
+    const body = JSON.parse(config.data || '{}');
+    const effectiveOccasionId = resolveOccasionId(occasionIdFromUrl);
+    const eventId = body.event_id || 'evt-001';
+    const mediaId = body.media_id || generateId('media');
+    const mimeType = mockPendingUploads.get(mediaId) || 'image/jpeg';
+    mockPendingUploads.delete(mediaId);
+    const newMedia = {
+      id: mediaId,
+      occasion_id: effectiveOccasionId,
+      event_id: eventId,
+      r2_url: `https://picsum.photos/seed/${Date.now()}/800/600`,
+      thumbnail_url: `https://picsum.photos/seed/${Date.now()}/400/400`,
+      mime_type: mimeType,
+      file_size_bytes: Math.floor(Math.random() * 4000000) + 800000,
+      is_anonymous: body.is_anonymous ?? false,
+      display_name: body.is_anonymous ? null : (body.display_name ?? 'Guest'),
+      caption: null,
+      moderation_status: 'pending',
+      uploaded_at: new Date().toISOString(),
+      field_values: body.field_values ?? [],
+    };
+    mockMedia.unshift(newMedia as typeof mockMedia[number]);
+    return [201, { media: newMedia }];
+  });
+
+  // Delete media
+  mock.onDelete(/\/api\/media\/[^/]+$/).reply((config) => {
+    const id = config.url!.split('/')[4];
+    const idx = mockMedia.findIndex(m => m.id === id);
+    if (idx !== -1) mockMedia.splice(idx, 1);
+    return [200, { success: true }];
+  });
+
+  // Approve/Reject media
+  mock.onPatch(/\/api\/media\/[^/]+\/approve$/).reply((config) => {
+    const id = config.url!.split('/')[4];
+    const media = mockMedia.find(m => m.id === id);
+    if (!media) return [404, { error: 'Not found' }];
+    media.moderation_status = 'approved';
+    return [200, { media }];
+  });
+
+  mock.onPatch(/\/api\/media\/[^/]+\/reject$/).reply((config) => {
+    const id = config.url!.split('/')[4];
+    const media = mockMedia.find(m => m.id === id);
+    if (!media) return [404, { error: 'Not found' }];
+    media.moderation_status = 'rejected';
+    return [200, { media }];
+  });
+
+  // Permissions
+  mock.onGet(/\/api\/events\/[^/]+\/permissions$/).reply(() => [200, {
+    plan_name: 'event',
+    permissions: {
+      allow_occasions: true, allow_anonymous: true, allow_custom_fields: true,
+      allow_export: true, allow_moderation: true, allow_branding: true,
+      max_occasions: 10, occasions_used: 2,
+      max_storage_bytes: 10 * 1024 * 1024 * 1024, storage_used_bytes: 2469606195,
+      storage_used_percent: 23.1,
+    },
+  }]);
+
+  // Stats
+  mock.onGet(/\/api\/events\/[^/]+\/stats$/).reply((config) => {
+    const id = config.url!.split('/')[3];
+    const event = mockEvents.find(e => e.id === id);
+    return [200, {
+      total_media: event?.media_count ?? 247,
+      total_contributors: 38,
+      storage_used_bytes: event?.storage_used_bytes ?? 2469606195,
+      storage_used_gb: +((event?.storage_used_bytes ?? 2469606195) / 1024 / 1024 / 1024).toFixed(2),
+      by_occasion: (event?.occasions ?? []).map((occ: { id: string; title: string; media_count: number }) => ({
+        occasion_id: occ.id, title: occ.title,
+        media_count: occ.media_count, contributor_count: Math.floor(occ.media_count * 0.4),
+      })),
+      recent_uploads: [
+        { uploader_name: 'Trần Văn A', occasion_title: 'Lễ cưới chính thức', uploaded_at: new Date(Date.now() - 600000).toISOString(), media_count: 3 },
+        { uploader_name: null, occasion_title: 'Lễ cưới chính thức', uploaded_at: new Date(Date.now() - 1200000).toISOString(), media_count: 1 },
+        { uploader_name: 'Lê Thị B', occasion_title: 'Lễ cưới chính thức', uploaded_at: new Date(Date.now() - 1800000).toISOString(), media_count: 2 },
+      ],
+    }];
+  });
+
+  // Export request
+  mock.onPost(/\/api\/events\/[^/]+\/export$/).reply((config) => {
+    const jobId = generateId('export');
+    mockExportJobs.set(jobId, { status: 'processing' });
+    setTimeout(() => {
+      mockExportJobs.set(jobId, {
+        status: 'ready',
+        download_url: `data:text/plain;charset=utf-8,Demo%20mode%20-%20export%20not%20available`,
+        expires_at: new Date(Date.now() + 3600000).toISOString(),
+      });
+    }, 3000);
+    return [201, { job_id: jobId, status: 'processing', estimated_seconds: 5 }];
+  });
+
+  // Export status
+  mock.onGet(/\/api\/exports\/[^/]+\/status$/).reply((config) => {
+    const jobId = config.url!.split('/')[3];
+    const job = mockExportJobs.get(jobId);
+    if (!job) return [404, { error: 'Not found' }];
+    return [200, job];
+  });
+
+  // Plans
+  mock.onGet('/api/plans').reply(() => [200, {
+    plans: [
+      { id: 'plan-free', name: 'free', display_name: 'Miễn phí', price_vnd: 0, billing_type: 'free', config: {} },
+      { id: 'plan-event', name: 'event', display_name: 'Sự kiện', price_vnd: 199000, billing_type: 'one_time', config: {} },
+      { id: 'plan-biz', name: 'business', display_name: 'Doanh nghiệp', price_vnd: 799000, billing_type: 'monthly', config: {} },
+    ]
+  }]);
+
+  // Catch-all: any unmocked /api/* request → log warning + return mock 200
+  // This is the safety net — prevents ERR_CONNECTION_REFUSED while making gaps visible in DevTools.
+  mock.onAny(/\/api\/.*/).reply((config) => {
+    console.warn(`[Mock Interceptor] ⚠️ Unmocked endpoint hit: ${config.method?.toUpperCase()} ${config.url}`);
+    return [200, { _mock_unhandled: true, message: 'Endpoint not implemented in mock' }];
+  });
+
+  console.info('[Mock Interceptor] 🟠 Axios mock adapter active — API mocking enabled');
+}
+
+export function isMockActive() {
+  return mock !== null;
+}

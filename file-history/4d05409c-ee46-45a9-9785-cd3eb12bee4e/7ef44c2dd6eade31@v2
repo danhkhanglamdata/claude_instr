@@ -1,0 +1,244 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { useParams, useSearchParams } from 'react-router-dom';
+import { useEventByShortCode } from '../../../../hooks/api/useEvents';
+import { Media } from '../../../../types';
+import { GuestJoinScreen } from './components/GuestJoinScreen';
+import { GuestEventHeader } from './components/GuestEventHeader';
+import { GuestGalleryView } from './components/GuestGalleryView';
+import { GuestUploadSheet } from './components/GuestUploadSheet';
+import { PinScreen } from './components/PinScreen';
+import { FloatingUploadButton } from './components/FloatingUploadButton';
+import {
+  LoadingState,
+  NotFoundState,
+} from './components/ErrorNotFoundStates';
+import { LoadingScreen } from './components/LoadingScreen';
+import { ImageLightbox } from '../../../../components/ui/ImageLightbox';
+import { motion, AnimatePresence } from 'motion/react';
+import { Archive } from 'lucide-react';
+
+export default function EventPublicPage() {
+  const { code } = useParams<{ code: string }>();
+  const [searchParams] = useSearchParams();
+  const isPreviewMode = searchParams.get('preview') === 'true';
+
+  // ── Server state ──
+  const { data, isLoading, isError, refetch } = useEventByShortCode(code!);
+  const event = data?.event;
+
+  // ── Guest session (localStorage — intentional for guests, no auth required) ──
+  const [isAuthorized, setIsAuthorized] = useState(() => {
+    if (isPreviewMode) return true;
+    if (searchParams.get('reset') === 'true') return false;
+    return sessionStorage.getItem(`event_authorized_${code}`) === 'true';
+  });
+
+  // hasJoined: uses sessionStorage so guest sees landing screen each browser session
+  // (not persisted across tabs/sessions like localStorage would be)
+  const [hasJoined, setHasJoined] = useState(() => {
+    if (isPreviewMode) return false;
+    if (searchParams.get('reset') === 'true') return false;
+    return sessionStorage.getItem(`event_joined_${code}`) === 'true';
+  });
+
+  // Guest name persisted for upload sheet display
+  const [guestName] = useState(
+    () => localStorage.getItem(`guest_name_${code}`) || ''
+  );
+
+  // Sync authorization when event data arrives
+  useEffect(() => {
+    if (!event) return;
+    if (isPreviewMode || event.is_public) {
+      setIsAuthorized(true);
+    } else {
+      setIsAuthorized(sessionStorage.getItem(`event_authorized_${code}`) === 'true');
+    }
+  }, [event, isPreviewMode, code]);
+
+  // ── UI state ──
+  const [activeOccasionId, setActiveOccasionId] = useState<string | undefined>();
+  const [currentBgIndex, setCurrentBgIndex] = useState(0);
+  const [isUploadOpen, setIsUploadOpen] = useState(false);
+  const [uploadInitialType, setUploadInitialType] = useState<'media' | 'text'>('media');
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [lightboxIndex, setLightboxIndex] = useState(0);
+  const [lightboxMedia, setLightboxMedia] = useState<Media[]>([]);
+  const [showClosedModal, setShowClosedModal] = useState(false);
+
+  // Track default-album mode (event has no occasions)
+  const hasOccasions = (event?.occasions?.length ?? 0) > 0;
+  const isDefaultAlbum = !hasOccasions;
+
+  // Set first occasion once event loads; leave undefined in default-album mode
+  useEffect(() => {
+    if (!activeOccasionId && event) {
+      if (hasOccasions) {
+        setActiveOccasionId(event.occasions![0].id);
+      }
+      // else: activeOccasionId stays undefined (default album)
+    }
+  }, [event, activeOccasionId, hasOccasions]);
+
+  // Background slideshow rotation (hero header)
+  const backgrounds = useMemo(() => {
+    if (!event) return [];
+    return event.settings?.album_backgrounds?.length
+      ? event.settings.album_backgrounds
+      : [event.cover_image_url].filter(Boolean) as string[];
+  }, [event]);
+
+  useEffect(() => {
+    if (backgrounds.length <= 1) return;
+    const interval = setInterval(() => {
+      setCurrentBgIndex(prev => (prev + 1) % backgrounds.length);
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [backgrounds]);
+
+  // ── Handlers ──
+  // Handle "Tham gia sự kiện" click — store in sessionStorage (not localStorage)
+  // This way landing shows each browser session, not just first visit
+  const handleJoin = () => {
+    sessionStorage.setItem(`event_joined_${code}`, 'true');
+    setHasJoined(true);
+    if (event?.status === 'closed') {
+      setShowClosedModal(true);
+    }
+  };
+
+  const openUpload = (type: 'media' | 'text' = 'media') => {
+    setUploadInitialType(type);
+    setIsUploadOpen(true);
+  };
+
+  const handleMediaClick = (index: number, mediaList: Media[]) => {
+    setLightboxMedia(mediaList);
+    setLightboxIndex(index);
+    setLightboxOpen(true);
+  };
+
+  const activeOccasion = event?.occasions?.find(o => o.id === activeOccasionId);
+
+  // ── Loading state ──
+  if (isLoading) return <LoadingScreen />;
+
+  // ── Error state ──
+  if (isError) return <LoadingState onRetry={refetch} />;
+
+  // ── Not found ──
+  if (!event) return <NotFoundState />;
+
+  // ── Pin protection ──
+  if (!isAuthorized) {
+    return (
+      <PinScreen
+        expectedPin={event.access_password || '1234'}
+        onSuccess={() => {
+          sessionStorage.setItem(`event_authorized_${code}`, 'true');
+          setIsAuthorized(true);
+        }}
+        eventTitle={event.title}
+        coverImage={event.cover_image_url || backgrounds[0] || ''}
+      />
+    );
+  }
+
+  // ── Join screen ──
+  if (!hasJoined) {
+    return <GuestJoinScreen event={event} onJoin={handleJoin} />;
+  }
+
+  // ── Main gallery view ──
+  return (
+    <div className="min-h-screen bg-cream-50 pb-24 md:pb-0">
+      <GuestEventHeader
+        event={event}
+        currentBgIndex={currentBgIndex}
+        onUploadMedia={() => openUpload('media')}
+      />
+
+      <GuestGalleryView
+        event={event}
+        activeOccasionId={activeOccasionId ?? ''}
+        isLocked={event?.settings?.is_locked || false}
+        onOccasionChange={setActiveOccasionId}
+        onMediaClick={handleMediaClick}
+        onUpload={() => openUpload('media')}
+      />
+
+      {/* Hide upload button when event is closed — mobile only */}
+      {event?.status !== 'closed' && (
+        <div className="md:hidden">
+          <FloatingUploadButton onClick={() => openUpload('media')} />
+        </div>
+      )}
+
+      <GuestUploadSheet
+        event={event}
+        occasionId={activeOccasionId}
+        occasionTitle={activeOccasion?.title || (isDefaultAlbum ? 'Album mặc định' : '')}
+        guestName={guestName}
+        isOpen={isUploadOpen}
+        initialType={uploadInitialType}
+        onClose={() => setIsUploadOpen(false)}
+        onSuccess={() => {}}
+      />
+
+      <ImageLightbox
+        isOpen={lightboxOpen}
+        onClose={() => setLightboxOpen(false)}
+        images={lightboxMedia.map(m => ({
+          url: m.r2_url,
+          uploader: m.display_name || 'Khách mời',
+          caption: m.caption,
+          isTextOnly: m.mime_type === 'text/plain',
+        }))}
+        currentIndex={lightboxIndex}
+        onNavigate={setLightboxIndex}
+      />
+
+      <AnimatePresence>
+        {showClosedModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              onClick={() => setShowClosedModal(false)}
+              className="absolute inset-0 bg-black/30 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 10 }}
+              transition={{ duration: 0.2, ease: 'easeOut' }}
+              className="relative w-full max-w-sm bg-cream-50 rounded-card shadow-modal overflow-hidden px-6 py-10 flex flex-col items-center text-center"
+            >
+              <div className="w-14 h-14 rounded-full bg-orange-50 border border-orange-100 flex items-center justify-center mb-5">
+                <Archive className="w-7 h-7 text-orange-500" strokeWidth={1.8} />
+              </div>
+              <h2
+                className="font-display italic text-heading-md text-warm-900 mb-3 leading-snug"
+                style={{ fontFamily: "'Playfair Display', serif" }}
+              >
+                Tek, sự kiện này đã kết thúc rồi! 📴
+              </h2>
+              <p className="text-body-md text-warm-600 mb-8 leading-relaxed">
+                Album đã được đóng lại bởi người tổ chức.
+                Bạn vẫn có thể xem lại những khoảnh khắc đẹp nhé.
+              </p>
+              <button
+                onClick={() => setShowClosedModal(false)}
+                className="w-full h-input bg-orange-500 hover:bg-orange-600 active:scale-95 text-white text-body-md font-semibold rounded-pill transition-all duration-150 shadow-btn-primary"
+              >
+                Xem Album
+              </button>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

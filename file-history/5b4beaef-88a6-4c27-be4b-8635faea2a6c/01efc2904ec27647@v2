@@ -1,0 +1,666 @@
+# Code Standards — Memoraize Frontend
+
+**Last Updated:** May 11, 2026  
+**Tech Stack:** React 19 + Vite 6.2 + Tailwind v4 + TanStack Query v5 + Zustand 5 + React Router v7  
+**Enforced in:** Code review
+
+---
+
+## 1. Architecture Principles
+
+### Core Rule: Four Layers, Strict Order
+
+```
+Page Component
+    ↓
+Hook (business logic, data fetching)
+    ↓
+Service (HTTP calls)
+    ↓
+HTTP Client (Axios instance)
+```
+
+**No skipping layers.** Components do NOT call services directly. Pages do NOT call fetch().
+
+### Feature-First Organization
+
+Everything related to a domain lives in one folder:
+- `features/auth/` — Login, Register
+- `features/events/` — Event CRUD, moderation, liveshow
+- `features/payment/` — Checkout, pricing
+
+**Rule:** No feature imports feature B directly. If two features need the same thing -> move to `components/shared/` or `hooks/`.
+
+---
+
+## 2. File & Folder Naming
+
+| Type | Convention | Example |
+|------|-----------|---------|
+| Component | PascalCase | `EventCard.tsx` |
+| Hook | camelCase + `use` prefix | `useEvent.ts` |
+| Service | camelCase + `.api.ts` | `event.api.ts` |
+| Type file | camelCase + `.types.ts` | `event.types.ts` |
+| Util | camelCase | `formatDate.ts` |
+| Store | camelCase + `Store` | `authStore.ts` |
+| Page | PascalCase + `Page` | `DashboardPage.tsx` |
+
+### Folder Names
+- Use kebab-case: `live-slideshow/`, `event-detail/`
+- One feature per folder: `features/auth/`, `features/events/`
+- Shared UI in `components/ui/`
+- Shared logic in `components/shared/`
+
+---
+
+## 3. Feature Folder Structure
+
+```
+features/{feature}/
+├── components/
+│   ├── ComponentName.tsx
+│   └── sub-component/
+│       └── SubComponentName.tsx
+├── hooks/
+│   └── useFeatureAction.ts
+├── pages/
+│   └── FeaturePage.tsx
+├── types/
+│   └── feature.types.ts
+└── services/
+    └── feature.api.ts
+```
+
+---
+
+## 4. Component Guidelines
+
+### Component Structure
+
+```typescript
+interface MyComponentProps {
+  id: string;
+  title: string;
+  onDelete?: (id: string) => void;
+  variant?: 'primary' | 'secondary';
+}
+
+export const MyComponent: React.FC<MyComponentProps> = ({
+  id,
+  title,
+  onDelete,
+  variant = 'primary',
+}) => {
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+
+  return (
+    <div className="flex flex-col gap-4">
+      <h2 className="text-heading-md font-bold">{title}</h2>
+      {/* Content */}
+    </div>
+  );
+};
+```
+
+### Four UI States
+
+Every data-fetching component MUST handle:
+
+```typescript
+// 1. Loading — Skeleton, not spinner
+if (isLoading) return <EventListSkeleton count={3} />;
+
+// 2. Error — Message + retry
+if (error) return (
+  <ErrorState 
+    title="Failed to load events"
+    action={() => mutate()} 
+  />
+);
+
+// 3. Empty — Illustration + CTA
+if (!events?.length) return (
+  <EmptyState 
+    title="No events yet" 
+    description="Create your first event"
+    action={() => navigate('/events/new')}
+  />
+);
+
+// 4. Success — Show data
+return <div>{events.map(e => <EventCard key={e.id} event={e} />)}</div>;
+```
+
+---
+
+## 5. Hook Guidelines
+
+### Custom Hooks Rules
+- One responsibility per hook
+- Return object, not array (except `useState`)
+- Handle loading, error, data states
+- Clean up subscriptions in `useEffect` return
+
+```typescript
+// One job per hook
+export const useEvent = (eventId: string) => {
+  return useQuery({
+    queryKey: ['event', eventId],
+    queryFn: () => eventService.getEvent(eventId),
+  });
+};
+
+export const useUpdateEvent = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (event: Event) => eventService.updateEvent(event),
+    onSuccess: () => queryClient.invalidateQueries(['events']),
+  });
+};
+```
+
+### Data-Fetching Hooks
+
+```typescript
+export const useEvents = (filters?: EventFilters) => {
+  return useQuery({
+    queryKey: ['events', filters],
+    queryFn: () => eventService.listEvents(filters),
+    staleTime: 1000 * 60 * 5, // 5 min
+  });
+};
+```
+
+### SSE / Subscription Hooks
+
+```typescript
+import { endpoints } from '../../services/api/endpoints';
+
+export const useLiveEventMedia = (eventId: string) => {
+  const [media, setMedia] = useState<Media[]>([]);
+  const [isConnected, setIsConnected] = useState(false);
+
+  useEffect(() => {
+    // Use window.location.origin for protocol-relative URLs
+    const url = `${window.location.origin}/api/e/${eventId}/liveshow/media/stream`;
+    const eventSource = new EventSource(url);
+
+    eventSource.onmessage = (e) => {
+      const data = JSON.parse(e.data);
+      if (data.type === 'media.added') {
+        setMedia(prev => [data.media, ...prev]);
+      }
+    };
+
+    eventSource.onerror = () => {
+      // Fall back to mock data in development mode
+      console.warn('SSE connection failed, using mock data');
+    };
+
+    return () => eventSource.close(); // CLEANUP required
+  }, [eventId]);
+
+  return { media, isConnected };
+};
+```
+
+Note: In production, the SSE path is constructed using `window.location.origin` to handle both HTTP and HTTPS. In development with `VITE_USE_MOCK=true`, the hook can fall back to mock data from `services/mock/media`.
+
+---
+
+## 6. Service Layer Rules
+
+### Service File Structure
+
+```typescript
+// src/services/api/event.api.ts
+import { apiClient } from './client';
+import { endpoints } from './endpoints';
+
+export const eventService = {
+  async listEvents(): Promise<Event[]> {
+    const response = await apiClient.get<Event[]>(endpoints.events.list);
+    return response.data;
+  },
+
+  async createEvent(payload: CreateEventPayload): Promise<Event> {
+    const response = await apiClient.post<Event>(endpoints.events.create, payload);
+    return response.data;
+  },
+
+  async getEvent(id: string): Promise<Event> {
+    const response = await apiClient.get<Event>(endpoints.events.detail(id));
+    return response.data;
+  },
+
+  async updateEvent(id: string, payload: Partial<Event>): Promise<Event> {
+    const response = await apiClient.patch<Event>(endpoints.events.update(id), payload);
+    return response.data;
+  },
+
+  async deleteEvent(id: string): Promise<void> {
+    await apiClient.delete(endpoints.events.delete(id));
+  },
+};
+```
+
+### URL Management
+
+```typescript
+// src/services/api/endpoints.ts — CENTRALIZED
+export const endpoints = {
+  auth: {
+    login:    '/api/auth/login',
+    register: '/api/auth/register',
+    logout:   '/api/auth/logout',
+    refresh:  '/api/auth/refresh',
+  },
+  events: {
+    list:         '/api/events',
+    detail:       (id: string) => `/api/events/${id}`,
+    permissions:  (id: string) => `/api/events/${id}/permissions`,
+    // ...
+  },
+} as const;
+
+// NEVER hardcode URLs
+// const response = await apiClient.get('/events/' + eventId); // WRONG
+```
+
+---
+
+## 7. State Management Rules
+
+### State Tool Selection
+
+| State Type | Tool | Example |
+|-----------|------|---------|
+| Server data from API | React Query | `useQuery(['events'])` |
+| Global client state | Zustand | `useAuthStore()` |
+| Local component state | `useState` | Form input, modal |
+| Form validation | React Hook Form + Zod | `useForm()` |
+| URL-driven state | URL search params | Filters, pagination |
+
+### Zustand Stores
+
+```typescript
+// Single responsibility per store
+export const useAuthStore = create<AuthState>()(
+  persist(
+    (set) => ({
+      user: null,
+      accessToken: null,
+      refreshToken: null,
+      isAuthenticated: false,
+      setAuth: (user, accessToken, refreshToken) =>
+        set({ user, accessToken, refreshToken, isAuthenticated: true }),
+      logout: () =>
+        set({ user: null, accessToken: null, refreshToken: null, isAuthenticated: false }),
+    }),
+    { name: 'auth-storage' }
+  )
+);
+```
+
+### Server Data Goes to React Query, NOT Zustand
+
+```typescript
+// WRONG — Server data in Zustand
+export const useEventStore = create((set) => ({
+  events: [],
+  setEvents: (events) => set({ events }),
+}));
+
+// CORRECT — Server data in React Query
+const useEvents = () => {
+  return useQuery(['events'], eventService.listEvents);
+};
+```
+
+---
+
+## 8. Feature Gating Rules
+
+### FeatureSlot Component (REQUIRED)
+
+```typescript
+// Wrap all gated features
+<FeatureSlot feature="allow_moderation" eventId={eventId}>
+  <ModerationPanel event={event} />
+</FeatureSlot>
+
+// With custom fallback
+<FeatureSlot 
+  feature="allow_occasions" 
+  eventId={eventId} 
+  fallback={<LockedOccasionsUpsell />}
+>
+  <OccasionList event={event} />
+</FeatureSlot>
+```
+
+### FeatureService
+
+```typescript
+// src/services/featureService.ts
+export const FEATURES = {
+  LIVESHOW_CUSTOM_TICKER: 'liveshow_custom_ticker',
+  ZIP_DOWNLOAD: 'zip_download',
+  MODERATION: 'moderation',
+  CUSTOM_BRANDING: 'custom_branding',
+  UNLIMITED_OCCASIONS: 'unlimited_occasions',
+} as const;
+
+// Plan hierarchy: free < event < business
+```
+
+### No Direct Plan Checks
+
+```typescript
+// WRONG
+if (user.plan === 'event' || user.plan === 'business') {
+  return <ModerationPanel />;
+}
+
+// CORRECT
+<FeatureSlot feature="allow_moderation" eventId={eventId}>
+  <ModerationPanel />
+</FeatureSlot>
+```
+
+---
+
+## 9. Form & Validation Rules
+
+### React Hook Form + Zod Schema
+
+```typescript
+import { z } from 'zod';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+
+const eventCreateSchema = z.object({
+  title: z.string().min(3).max(100),
+  event_type: z.enum(['default', 'wedding', 'birthday', 'party', 'conference', 'corporate', 'travel', 'yearbook', 'other', 'custom']),
+  starts_at: z.string().optional(),
+  primary_color: z.string().regex(/^#[0-9A-F]{6}$/i).optional(),
+});
+
+type EventCreateInput = z.infer<typeof eventCreateSchema>;
+
+export const EventCreateForm = () => {
+  const { register, formState: { errors }, handleSubmit } = useForm<EventCreateInput>({
+    resolver: zodResolver(eventCreateSchema),
+  });
+
+  const { mutate: create } = useCreateEvent();
+
+  return (
+    <form onSubmit={handleSubmit((data) => create(data))}>
+      <input {...register('title')} placeholder="Event title" />
+      {errors.title && <span>{errors.title.message}</span>}
+      <button type="submit">Create</button>
+    </form>
+  );
+};
+```
+
+---
+
+## 10. Styling Rules
+
+### Tailwind Only (No CSS Files)
+
+```typescript
+// CORRECT
+<div className="flex flex-col gap-4 p-6 bg-cream-100 rounded-card shadow-card">
+  <h2 className="text-heading-md font-bold text-warm-900">Title</h2>
+</div>
+
+// WRONG — No inline styles or CSS files
+<div style={{ padding: '24px' }}>...</div>
+```
+
+### Design Token Usage
+
+| Token | Value | Usage |
+|-------|-------|-------|
+| `orange-500` | #FF6B35 | Primary CTA, active state |
+| `orange-700` | #A83510 | Small text (WCAG AA) |
+| `cream-50` | #FAFAF8 | Page background |
+| `cream-100` | #F7F2E8 | Card surface |
+| `cream-200` | #EDE5D0 | Border, divider |
+
+### Button Variants
+
+```typescript
+<Button variant="primary">Primary CTA</Button>
+<Button variant="secondary">Secondary</Button>
+<Button variant="ghost">Ghost</Button>
+<Button variant="danger">Delete</Button>
+```
+
+### Class Organization
+
+Order: `layout -> spacing -> sizing -> typography -> color -> effects`
+
+```typescript
+className="
+  flex flex-col gap-4              // layout + spacing
+  w-full p-6                       // sizing + spacing
+  text-body-md font-medium         // typography
+  text-warm-900 bg-cream-100       // color
+  rounded-card shadow-card          // effects
+"
+```
+
+---
+
+## 11. Error Handling Rules
+
+### Service Layer
+
+```typescript
+async createEvent(payload: CreateEventPayload): Promise<Event> {
+  try {
+    const response = await apiClient.post<Event>(endpoints.events.create, payload);
+    return response.data;
+  } catch (error) {
+    if (error.response?.status === 401) {
+      throw new Error('Unauthorized');
+    }
+    if (error.response?.status === 422) {
+      throw new Error(error.response.data.message);
+    }
+    throw new Error('Server error');
+  }
+}
+```
+
+### Hook Layer
+
+```typescript
+export const useCreateEvent = () => {
+  return useMutation({
+    mutationFn: (payload: CreateEventPayload) => eventService.createEvent(payload),
+    onError: (error: Error) => {
+      toast.error(error.message || 'Failed to create event');
+    },
+  });
+};
+```
+
+### Component Layer
+
+```typescript
+const EventForm = () => {
+  const { mutate, error } = useCreateEvent();
+
+  return (
+    <>
+      {error && <ErrorAlert message={error.message} onRetry={() => mutate(formData)} />}
+      <form onSubmit={handleSubmit}>{/* ... */}</form>
+    </>
+  );
+};
+```
+
+---
+
+## 12. Performance Rules
+
+### Code Splitting
+
+```typescript
+import { lazy, Suspense } from 'react';
+
+const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+
+<Routes>
+  <Route
+    path="/dashboard"
+    element={
+      <Suspense fallback={<PageSkeleton />}>
+        <DashboardPage />
+      </Suspense>
+    }
+  />
+</Routes>
+```
+
+### Memoization (Only When Necessary)
+
+```typescript
+// Memoize expensive component
+const EventCard = memo(({ event, onClick }: EventCardProps) => {
+  return <div onClick={() => onClick(event.id)}>{event.title}</div>;
+});
+
+// Memoize expensive calculation
+const cost = useMemo(() => expensiveCalculation(data), [data]);
+
+// Memoize callback passed to child
+const handleDelete = useCallback((id: string) => {
+  deleteEvent.mutate(id);
+}, [deleteEvent]);
+```
+
+### Image Optimization
+
+```typescript
+<img
+  src={eventCoverUrl}
+  alt={`Cover image for ${eventTitle}`}
+  width={400}
+  height={300}
+  loading="lazy"
+/>
+```
+
+---
+
+## 13. Naming Conventions
+
+| Item | Convention | Example |
+|------|-----------|---------|
+| Event handler | `handle` + Action | `handleSubmit`, `handleDelete` |
+| Boolean | `is` / `has` / `can` | `isLoading`, `hasPermission` |
+| Constant | `UPPER_SNAKE_CASE` | `MAX_FILE_SIZE` |
+| Array | Plural noun | `events`, `mediaItems` |
+| Callback prop | `on` + Action | `onDelete`, `onUpload` |
+| State setter | `set` + Noun | `setEvents`, `setUser` |
+
+---
+
+## 14. Environment Configuration
+
+### src/config/env.ts
+
+```typescript
+// Vite exposes env vars via import.meta.env with VITE_ prefix
+export const ENV = {
+  USE_MOCK: (import.meta as any).env.VITE_USE_MOCK === 'true',
+  API_BASE_URL: ((import.meta as any).env.VITE_API_BASE_URL as string) || 'http://localhost:3000',
+  // Force mock when deployed (no local backend available)
+  MOCK_FALLBACK: true,
+};
+```
+
+### Environment Variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `VITE_API_BASE_URL` | http://localhost:3000 | Backend API base URL |
+| `VITE_USE_MOCK` | unset/false unless provided | Enables mock API when set to `true` |
+
+### Mock Mode Architecture
+
+| Mode | VITE_USE_MOCK | MOCK_FALLBACK | Behavior |
+|------|--------------|---------------|----------|
+| Current default | false/unset | true | Mock mode is still active because fallback is hardcoded |
+| Forced mock | true | true | Mock mode active (service short-circuits + AxiosMockAdapter) |
+
+Real API mode is blocked in the current codebase until `MOCK_FALLBACK` is made configurable.
+
+---
+
+## 15. Type Definitions
+
+### Core Types (src/types/index.ts)
+
+```typescript
+export type EventType = 'default' | 'wedding' | 'birthday' | 'party' | 'conference' | 'corporate' | 'travel' | 'yearbook' | 'other' | 'custom';
+export type PlanType = 'free' | 'event' | 'business';
+export type EventStatus = 'active' | 'closed';
+export type MediaType = 'image' | 'video' | 'text';
+
+export interface Event {
+  id: string;
+  title: string;
+  event_type: EventType;
+  status: EventStatus;
+  occasions: Occasion[];
+  settings: EventSettings;
+  // ...
+}
+
+export interface Media {
+  id: string;
+  occasion_id: string;
+  event_id: string;
+  r2_url: string;
+  moderation_status: ModerationStatus;
+  // ...
+}
+```
+
+---
+
+## 16. Pre-Commit Checklist
+
+- [ ] No `console.log` or `debugger` statements
+- [ ] No hardcoded API URLs (use `endpoints.ts`)
+- [ ] No direct plan checks (use `FeatureSlot`)
+- [ ] All data-fetching components handle 4 states
+- [ ] All files follow naming conventions
+- [ ] PropTypes or TypeScript interfaces for all props
+- [ ] Server data via React Query, not `useState`
+- [ ] All API calls via `services/`, not direct fetch
+- [ ] Cleanup functions in `useEffect` (subscriptions)
+- [ ] Error states have retry button
+- [ ] Empty states have guidance + CTA
+
+---
+
+## Backend Standards
+
+Backend code lives in `./backend/`. Full Spring Boot / Java standards are documented in:
+
+- **[code-standards-backend.md](./code-standards-backend.md)** — Architecture layers, DTO rules, Entity/JPA, Service, Exception handling, Security, Naming, Testing
+- **[project_in4/BACKEND_SAAS_STANDARDS.md](../project_in4/BACKEND_SAAS_STANDARDS.md)** — Full SaaS BE standards reference
+- **[backend-requirements.md](./backend-requirements.md)** — FE↔BE alignment, API contract, integration checklist
+
+## Related Documents (Frontend)
+
+- [Testing Standards](./code-standards-testing.md) — Unit, component, and E2E testing
+- [Code Patterns](./code-standards-patterns.md) — React 19, Tailwind v4, accessibility patterns

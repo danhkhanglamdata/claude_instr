@@ -1,0 +1,565 @@
+import React from 'react';
+import { useNavigate } from 'react-router-dom';
+import { motion, AnimatePresence } from 'motion/react';
+import { ChevronRight, MapPin, ChevronDown, Plus, Camera, Calendar, Search, AlignLeft, Users, Heart, Globe, Lock } from 'lucide-react';
+import { cn } from '../../../../utils';
+import { useCreateEvent } from '../../../../hooks/api/useEvents';
+import { EventType, CreateEventPayload } from '../../../../types';
+import { PLACEHOLDER_IMAGES } from '../../../../config/external-urls';
+import { EventNewPageHeader } from './components/EventNewPageHeader';
+import { SuccessModal } from './components/SuccessModal';
+import { EventTypeSelector } from './components/EventTypeSelector';
+import { MobilePreview } from '../../components/MobilePreview';
+import { CoverImagePicker } from '../../components/cover-image-picker/cover-image-picker';
+import { Button } from '../../../../components/ui/Button';
+import { Toggle } from '../../../../components/ui/Toggle';
+import toast from 'react-hot-toast';
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+const COVER_TEMPLATES = [
+  `${PLACEHOLDER_IMAGES.PICSUM}/seed/wedding/800/800`,
+  `${PLACEHOLDER_IMAGES.PICSUM}/seed/party/800/800`,
+  `${PLACEHOLDER_IMAGES.PICSUM}/seed/travel/800/800`,
+  `${PLACEHOLDER_IMAGES.PICSUM}/seed/music/800/800`,
+  `${PLACEHOLDER_IMAGES.PICSUM}/seed/art/800/800`,
+];
+
+const LANDING_DEFAULTS = [
+  'https://images.unsplash.com/photo-1519741497674-611481863552?w=800',
+  'https://images.unsplash.com/photo-1511795409834-ef04bbd61622?w=800',
+  'https://images.unsplash.com/photo-1530103043960-ef38714abb15?w=800',
+  'https://images.unsplash.com/photo-1492684223066-81342ee5ff30?w=800',
+  'https://images.unsplash.com/photo-1469334031218-e382a71b716b?w=800',
+  'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=800',
+];
+// Module-level constant: random 1 lần khi module load, không đổi giữa re-renders
+const DEFAULT_COVER = LANDING_DEFAULTS[Math.floor(Math.random() * LANDING_DEFAULTS.length)];
+
+const TEMPLATE_OCCASIONS = [
+  'Đón khách',
+  'Lễ thành hôn',
+  'Tiệc tối',
+  'Lễ ăn hỏi',
+  'Dạm ngõ',
+];
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+interface FormData {
+  title: string;
+  date: string;
+  type: EventType;
+  occasions: string[];
+  location: string;
+  coverImage: string;
+  description: string;
+  isPublic: boolean;
+  isAutoThankYouEnabled: boolean;
+  thankYouMessage: string;
+  backgrounds: string[];
+}
+
+type PreviewMode = 'landing' | 'grid';
+
+// ---------------------------------------------------------------------------
+// Initial State
+// ---------------------------------------------------------------------------
+
+const INITIAL_FORM: FormData = {
+  title: '',
+  date: '',
+  type: '' as EventType,
+  occasions: [],
+  location: '',
+  coverImage: DEFAULT_COVER,
+  description: '',
+  isPublic: true,
+  isAutoThankYouEnabled: false,
+  thankYouMessage: '',
+  backgrounds: [],
+};
+
+// ---------------------------------------------------------------------------
+// Component
+// ---------------------------------------------------------------------------
+
+export default function EventNewPage() {
+  const navigate = useNavigate();
+  const [form, setForm] = React.useState<FormData>(INITIAL_FORM);
+  const [successData, setSuccessData] = React.useState<{ id: string; slug: string } | null>(null);
+  const [previewMode, setPreviewMode] = React.useState<PreviewMode>('landing');
+  const [isPrivacyDropdownOpen, setIsPrivacyDropdownOpen] = React.useState(false);
+  const [pickerOpen, setPickerOpen] = React.useState(false);
+
+  // Occasion management
+  const [isAddingNewOccasion, setIsAddingNewOccasion] = React.useState(false);
+  const [newOccasionName, setNewOccasionName] = React.useState('');
+
+  const { mutate: createEvent, isPending: isCreating } = useCreateEvent();
+
+  const patchForm = (patch: Partial<FormData>) =>
+    setForm((prev) => ({ ...prev, ...patch }));
+
+  const handleTypeChange = (type: string) => patchForm({ type: type as EventType });
+
+  const toggleOccasion = (occ: string) => {
+    setPreviewMode('grid');
+    if (form.occasions.includes(occ)) {
+      // Deselect: just remove, keep original order of remaining
+      patchForm({ occasions: form.occasions.filter((o) => o !== occ) });
+    } else {
+      // Select: insert at original position in TEMPLATE_OCCASIONS order
+      const newSelected = [...form.occasions, occ];
+      // Sort by original template order (custom items append at end)
+      newSelected.sort((a, b) => {
+        const aIdx = TEMPLATE_OCCASIONS.indexOf(a);
+        const bIdx = TEMPLATE_OCCASIONS.indexOf(b);
+        const aIsCustom = aIdx === -1;
+        const bIsCustom = bIdx === -1;
+        if (aIsCustom && bIsCustom) return 0;
+        if (aIsCustom) return 1;
+        if (bIsCustom) return -1;
+        return aIdx - bIdx;
+      });
+      patchForm({ occasions: newSelected });
+    }
+  };
+
+  const handleAddNewOccasion = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newOccasionName.trim() && !form.occasions.includes(newOccasionName.trim())) {
+      patchForm({ occasions: [...form.occasions, newOccasionName.trim()] });
+      setPreviewMode('grid');
+    }
+    setNewOccasionName('');
+    setIsAddingNewOccasion(false);
+  };
+
+
+  const handleUploadFile = async (file: File): Promise<string> => {
+    return URL.createObjectURL(file);
+  };
+
+  const handleCreate = () => {
+    if (!form.title.trim()) {
+      toast.error('Vui lòng nhập tên sự kiện nhé! 🎉');
+      return;
+    }
+
+    const payload: CreateEventPayload = {
+      title: form.title.trim(),
+      // chỉ gửi event_type khi user đã chọn — undefined = BE tự dùng default
+      event_type: (form.type as EventType) || undefined,
+      // subtitle chỉ gửi khi user đã nhập — undefined = BE bỏ qua
+      subtitle: form.description.trim() || undefined,
+      location: form.location || undefined,
+      starts_at: form.date ? `${form.date}T00:00:00` : undefined,
+      cover_image_url: form.coverImage || undefined,
+      is_public: form.isPublic,
+      occasions: form.occasions.map((title) => ({ title })),
+      settings: {
+        // Gửi flag bật/tắt thiệp cảm ơn (trước đây bị quên)
+        ...(form.isAutoThankYouEnabled && {
+          is_auto_thank_you_enabled: true,
+          ...(form.thankYouMessage.trim() && {
+            thank_you_message: form.thankYouMessage.trim(),
+          }),
+        }),
+        // Gửi album backgrounds nếu có
+        ...(form.backgrounds.length > 0 && {
+          album_backgrounds: form.backgrounds,
+        }),
+      },
+    };
+
+    createEvent(payload, {
+      onSuccess: (data) => {
+        setSuccessData({ id: data.event.id, slug: data.event.slug });
+      },
+    });
+  };
+
+  return (
+    <div className="min-h-screen bg-cream-50 font-sans flex flex-col">
+      <EventNewPageHeader />
+
+      {/* Main Content - 3 Column Desktop */}
+      <main className="flex-1 w-full max-w-[1400px] mx-auto grid grid-cols-1 lg:grid-cols-[280px_1fr_310px] gap-0 lg:gap-4 px-0 lg:px-4 py-0 lg:py-6">
+
+        {/* LEFT SIDEBAR - Cover Image Thumbnail (Desktop only) — click to open modal */}
+        <aside className="hidden lg:flex flex-col items-center pt-8 px-4 gap-4">
+          {/* Cover image thumbnail + camera icon trigger */}
+          <div className="relative group cursor-pointer w-full max-w-[220px]"
+            onClick={() => setPickerOpen(true)}>
+            <div className="aspect-[3/4] rounded-2xl overflow-hidden shadow-xl border border-cream-200 w-full">
+              <img
+                src={form.coverImage}
+                className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                alt="Ảnh bìa"
+                referrerPolicy="no-referrer"
+              />
+              {/* Hover overlay */}
+              <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 transition-all duration-200 flex items-center justify-center">
+                <div className="opacity-0 group-hover:opacity-100 transition-all bg-white/90 backdrop-blur-sm rounded-pill px-4 py-2 flex items-center gap-2">
+                  <Camera className="w-4 h-4 text-warm-900" />
+                  <span className="text-[12px] font-bold text-warm-900">Chọn ảnh</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Landing label */}
+            <div className="absolute bottom-3 left-3 bg-warm-900/60 text-white text-[9px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full backdrop-blur-sm">
+              Landing
+            </div>
+
+            {/* Camera button */}
+            <button
+              onClick={e => { e.stopPropagation(); setPickerOpen(true); }}
+              className="absolute bottom-3 right-3 w-8 h-8 bg-orange-500 rounded-full flex items-center justify-center border-2 border-white hover:bg-orange-600 transition-all shadow-lg active:scale-95"
+            >
+              <Camera className="w-4 h-4 text-white" />
+            </button>
+          </div>
+
+          {/* Background preview strip — nếu có chọn */}
+          {form.backgrounds.length > 0 && (
+            <div className="w-full max-w-[220px]">
+              <p className="text-[9px] font-black uppercase tracking-widest text-warm-500 mb-2">
+                Background ({form.backgrounds.length} ảnh)
+              </p>
+              <div className="flex gap-1.5 flex-wrap">
+                {form.backgrounds.slice(0, 5).map(url => (
+                  <div key={url} className="w-10 h-10 rounded-lg overflow-hidden border border-cream-200">
+                    <img src={url} className="w-full h-full object-cover" referrerPolicy="no-referrer" alt="" />
+                  </div>
+                ))}
+                {form.backgrounds.length > 5 && (
+                  <div className="w-10 h-10 rounded-lg bg-cream-100 border border-cream-200 flex items-center justify-center text-[10px] font-bold text-warm-500">
+                    +{form.backgrounds.length - 5}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </aside>
+
+        {/* CENTER - Luma-style Form */}
+        <div className="order-2 lg:order-none px-4 py-6 lg:py-0 lg:overflow-y-auto lg:scrollbar-hide">
+          <div className="lg:pt-6 lg:pb-10">
+            
+            {/* Mobile Cover Selection - Injected between title and form */}
+            <div className="lg:hidden pb-6 mb-6 border-b border-cream-200">
+              <div className="relative group">
+                <div className="aspect-square rounded-[1.5rem] overflow-hidden shadow-xl border border-cream-200 p-1.5 bg-white w-[120px] mx-auto">
+                  <div className="relative h-full w-full rounded-xl overflow-hidden">
+                    <img
+                      src={form.coverImage}
+                      className="w-full h-full object-cover transition-all duration-700"
+                      alt="Ảnh bìa"
+                      referrerPolicy="no-referrer"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-warm-900/40 via-transparent to-transparent opacity-60" />
+                  </div>
+                </div>
+                <button
+                  onClick={() => setPickerOpen(true)}
+                  aria-label="Tải ảnh lên"
+                  className="absolute bottom-3 right-3 w-8 h-8 bg-orange-500 rounded-full flex items-center justify-center border-2 border-white hover:bg-orange-600 transition-all shadow-lg active:scale-95"
+                >
+                  <Camera className="w-4 h-4 text-white" />
+                </button>
+              </div>
+            </div>
+
+            {/* Header: Title & Privacy Dropdown */}
+            <div className="flex items-start justify-between gap-4 mb-6 relative group">
+              {/* Title Area */}
+              <div className="flex-1 min-w-0">
+                <textarea
+                  value={form.title}
+                  onChange={(e) => { patchForm({ title: e.target.value }); setPreviewMode('landing'); }}
+                  placeholder="Tên sự kiện..."
+                  aria-label="Tên sự kiện"
+                  className="w-full bg-transparent border-none outline-none text-[32px] lg:text-[44px] font-black text-warm-900 placeholder:text-warm-400 focus:ring-0 p-0 resize-none overflow-hidden leading-tight"
+                  rows={1}
+                  onInput={(e) => {
+                    e.currentTarget.style.height = 'auto';
+                    e.currentTarget.style.height = e.currentTarget.scrollHeight + 'px';
+                  }}
+                />
+              </div>
+
+              {/* Privacy Dropdown */}
+              <div className="relative shrink-0 mt-2 lg:mt-3">
+                <button
+                  id="privacy-dropdown-btn"
+                  onClick={() => setIsPrivacyDropdownOpen(!isPrivacyDropdownOpen)}
+                  aria-expanded={isPrivacyDropdownOpen}
+                  aria-haspopup="listbox"
+                  aria-controls="privacy-dropdown-list"
+                  className="flex items-center gap-2 bg-cream-100 hover:bg-cream-200 text-warm-900 px-3 py-1.5 rounded-lg text-sm font-bold transition-colors"
+                >
+                  <Globe className="w-4 h-4" />
+                  {form.isPublic ? 'Công khai' : 'Riêng tư'}
+                  <ChevronDown className="w-4 h-4 text-warm-500" />
+                </button>
+
+                {isPrivacyDropdownOpen && (
+                  <>
+                    <div className="fixed inset-0 z-40" onClick={() => setIsPrivacyDropdownOpen(false)} />
+                    <div id="privacy-dropdown-list" role="listbox" aria-labelledby="privacy-dropdown-btn" className="absolute right-0 top-full mt-2 w-64 bg-white rounded-xl shadow-xl border border-cream-200 overflow-hidden z-50 animate-in fade-in slide-in-from-top-2">
+                      <button
+                        onClick={() => { patchForm({ isPublic: true }); setIsPrivacyDropdownOpen(false); }}
+                        role="option" aria-selected={form.isPublic === true}
+                        className="w-full text-left px-4 py-3 hover:bg-cream-50 flex items-start gap-3 transition-colors"
+                      >
+                        <Globe className={cn("w-5 h-5 shrink-0 mt-0.5", form.isPublic ? "text-orange-500" : "text-warm-400")} />
+                        <div>
+                          <p className={cn("text-sm font-bold", form.isPublic ? "text-orange-500" : "text-warm-900")}>Công khai</p>
+                          <p className="text-xs text-warm-500 mt-0.5">Mọi người đều có thể xem sự kiện</p>
+                        </div>
+                      </button>
+                      <button
+                        onClick={() => { patchForm({ isPublic: false }); setIsPrivacyDropdownOpen(false); }}
+                        role="option" aria-selected={form.isPublic === false}
+                        className="w-full text-left px-4 py-3 hover:bg-cream-50 flex items-start gap-3 transition-colors"
+                      >
+                        <Lock className={cn("w-5 h-5 shrink-0 mt-0.5", !form.isPublic ? "text-orange-500" : "text-warm-400")} />
+                        <div>
+                          <p className={cn("text-sm font-bold", !form.isPublic ? "text-orange-500" : "text-warm-900")}>Riêng tư</p>
+                          <p className="text-xs text-warm-500 mt-0.5">Chỉ người có mã mới được xem</p>
+                        </div>
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Form Blocks — flowing layout, no bordered boxes */}
+            <div className="space-y-0">
+
+              {/* Type & Date Section */}
+              <div className="py-4">
+                {/* Date Row */}
+                <div className="flex items-center gap-4 transition-colors focus-within:bg-orange-50/30">
+                  <Calendar className="w-5 h-5 text-warm-400 shrink-0" />
+                  <div className="flex-1 flex items-center justify-between">
+                    <span className="text-body-md text-warm-900">Ngày tổ chức</span>
+                    <input
+                      type="date"
+                      aria-label="Ngày tổ chức"
+                      value={form.date}
+                      onChange={(e) => { patchForm({ date: e.target.value }); setPreviewMode('landing'); }}
+                      className="bg-cream-50 hover:bg-cream-100 focus:bg-white focus:ring-2 focus:ring-orange-500/20 border border-cream-200 focus:border-orange-500 rounded-xl px-3 py-1.5 text-sm font-semibold text-warm-900 outline-none transition-all cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                {/* Type Row */}
+                <div className="flex items-start gap-4 pt-4 transition-colors focus-within:bg-orange-50/30">
+                  <Search className="w-5 h-5 text-warm-400 shrink-0 mt-2" />
+                  <div className="flex-1 flex flex-col gap-3">
+                    <span className="text-body-md text-warm-900 mt-2">Phân loại sự kiện</span>
+                    <EventTypeSelector value={form.type} onChange={handleTypeChange} />
+                  </div>
+                </div>
+              </div>
+
+              {/* Location Section */}
+              <div className="py-4 flex items-center gap-4 transition-colors focus-within:border-orange-500 focus-within:ring-2 focus-within:ring-orange-500/20">
+                <MapPin className="w-5 h-5 text-warm-400 shrink-0" />
+                <input
+                  type="text"
+                  aria-label="Địa điểm"
+                  placeholder="Thêm địa điểm (Offline hoặc link Online)..."
+                  className="flex-1 bg-transparent border-none outline-none text-sm font-semibold text-warm-900 placeholder:text-warm-400 p-0"
+                  value={form.location}
+                  onChange={(e) => { patchForm({ location: e.target.value }); setPreviewMode('landing'); }}
+                />
+              </div>
+
+
+
+              {/* Description Section */}
+              <div className="py-4 flex gap-4 transition-colors focus-within:border-orange-500 focus-within:ring-2 focus-within:ring-orange-500/20">
+                <AlignLeft className="w-5 h-5 text-warm-400 shrink-0 pt-0.5" />
+                <textarea
+                  aria-label="Lời nhắn mời khách"
+                  rows={2}
+                  placeholder="Thêm lời nhắn để mời gọi khách mời tham gia nhiệt tình hơn nhé..."
+                  className="flex-1 bg-transparent border-none outline-none text-sm font-medium text-warm-900 placeholder:text-warm-400 p-0 resize-none min-h-[60px]"
+                  value={form.description}
+                  onChange={(e) => { patchForm({ description: e.target.value }); setPreviewMode('landing'); }}
+                />
+              </div>
+
+              {/* Advanced Options Section */}
+              <div className="pt-6 pb-2">
+                {/* Occasions sub-section */}
+                <div className="py-4 flex flex-col gap-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <Users className="w-5 h-5 text-warm-400" />
+                      <span className="text-body-md text-warm-900">Album theo dịp</span>
+                    </div>
+                    {form.occasions.length > 0 && (
+                      <span className="text-label font-bold text-orange-500 bg-orange-50 px-2 py-0.5 rounded-full">{form.occasions.length} dịp</span>
+                    )}
+                  </div>
+                  <div className="pl-8 flex flex-wrap gap-2 pt-1">
+                    {form.occasions.map(occ => (
+                      <button key={occ} onClick={() => toggleOccasion(occ)} className="px-3 py-1.5 rounded-full text-label font-bold bg-orange-500 text-white shadow-sm transition-all hover:scale-105 active:scale-95">
+                        {occ}
+                      </button>
+                    ))}
+                    {TEMPLATE_OCCASIONS.filter(o => !form.occasions.includes(o)).map(occ => (
+                      <button key={occ} onClick={() => toggleOccasion(occ)} className="px-3 py-1.5 rounded-full text-label font-bold bg-white border border-cream-200 text-warm-600 transition-all hover:border-orange-300">
+                        {occ}
+                      </button>
+                    ))}
+                    {isAddingNewOccasion ? (
+                      <form onSubmit={handleAddNewOccasion} className="inline-block">
+                        <input
+                          autoFocus
+                          value={newOccasionName}
+                          onChange={(e) => setNewOccasionName(e.target.value)}
+                          onBlur={() => !newOccasionName && setIsAddingNewOccasion(false)}
+                          placeholder="Tên dịp..."
+                          className="h-[28px] px-3 bg-cream-50 focus:bg-white border border-orange-300 rounded-full text-label font-bold text-warm-900 outline-none w-24 focus:ring-2 focus:ring-orange-500/20 transition-all"
+                        />
+                      </form>
+                    ) : (
+                      <button onClick={() => setIsAddingNewOccasion(true)} className="px-3 py-1.5 rounded-full text-label font-bold bg-cream-50 border border-dashed border-cream-200 text-warm-600 hover:text-orange-500 hover:border-orange-200 transition-all flex items-center gap-1">
+                        <Plus className="w-3 h-3" /> Thêm
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Thank You sub-section */}
+                <div className="py-4 flex flex-col gap-3 transition-colors focus-within:bg-orange-50/20">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <Heart className="w-5 h-5 text-warm-400" />
+                      <span className="text-body-md text-warm-900">Thiệp cảm ơn tự động</span>
+                    </div>
+                    <Toggle checked={form.isAutoThankYouEnabled} onChange={(c) => { patchForm({ isAutoThankYouEnabled: c }); if (c) setPreviewMode('grid'); }} />
+                  </div>
+                  {form.isAutoThankYouEnabled && (
+                    <div className="pl-8 pt-1 animate-in fade-in slide-in-from-top-1 duration-200">
+                      <textarea
+                        value={form.thankYouMessage}
+                        onChange={(e) => patchForm({ thankYouMessage: e.target.value })}
+                        placeholder="VD: Cảm ơn bạn đã tham gia buổi tiệc và gửi tặng những tấm ảnh tuyệt vời nhé! 🥰"
+                        className="w-full bg-cream-50 border border-cream-200 rounded-xl p-3 text-xs font-medium text-warm-900 outline-none focus:border-orange-500 focus:bg-white focus:ring-2 focus:ring-orange-500/20 transition-all resize-none h-20"
+                      />
+                    </div>
+                  )}
+                </div>
+
+              </div>
+
+              {/* Submit Button - Desktop */}
+              <div className="hidden lg:block pt-6">
+                <Button
+                  onClick={handleCreate}
+                  isLoading={isCreating}
+                  className="w-full h-14 rounded-2xl bg-orange-500 hover:bg-orange-600 active:scale-95 text-white text-[16px] font-black shadow-xl shadow-orange-500/20 transition-all flex items-center justify-center gap-2"
+                >
+                  Tạo sự kiện ngay <ChevronRight className="w-5 h-5" />
+                </Button>
+              </div>
+            </div>
+
+            {/* Extra spacing for mobile fixed button */}
+            <div className="h-24 lg:hidden" />
+          </div>
+        </div>
+
+        {/* RIGHT SIDEBAR - Preview (Desktop only) */}
+        <aside className="hidden lg:block h-[calc(100vh-56px)] overflow-y-auto order-3 bg-transparent scrollbar-hide">
+          <div className="w-full pt-4">
+
+            {/* Mobile Preview — shift right trong column */}
+            <div className="origin-top flex justify-end pr-2 mt-2">
+              <MobilePreview
+                title={form.title}
+                type={form.type}
+                date={form.date}
+                location={form.location}
+                coverImage={form.coverImage}
+                occasions={form.occasions}
+                description={form.description}
+                mode={previewMode}
+                isPublic={form.isPublic}
+                showThankYouPopup={form.isAutoThankYouEnabled}
+                thankYouMessage={form.thankYouMessage}
+                onClosePopup={() => patchForm({ isAutoThankYouEnabled: false })}
+                backgrounds={form.backgrounds}
+              />
+            </div>
+          </div>
+        </aside>
+      </main>
+
+      {/* Fixed Sticky Action Bar - Mobile Only */}
+      <div className="lg:hidden fixed bottom-0 left-0 right-0 p-4 bg-white/80 backdrop-blur-xl border-t border-cream-200 z-50 safe-bottom">
+        <Button
+          onClick={handleCreate}
+          isLoading={isCreating}
+          className="w-full h-14 rounded-2xl bg-orange-500 hover:bg-orange-600 active:scale-95 text-white text-[15px] font-black shadow-xl shadow-orange-500/20 transition-all flex items-center justify-center gap-2"
+        >
+          Tạo sự kiện ngay <ChevronRight className="w-5 h-5" />
+        </Button>
+      </div>
+
+      {/* Success modal */}
+      <AnimatePresence>
+        {successData && (
+          <SuccessModal
+            eventTitle={form.title}
+            eventId={successData.id}
+            slug={successData.slug}
+            onClose={() => navigate('/dashboard')}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Mobile Cover Image Picker Modal */}
+      <CoverImagePicker
+        isOpen={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        landingImage={form.coverImage}
+        backgroundImages={form.backgrounds}
+        onLandingChange={url => patchForm({ coverImage: url })}
+        onBackgroundsChange={urls => patchForm({ backgrounds: urls })}
+        onUpload={handleUploadFile}
+      />
+
+      {/* Styles */}
+      <style>{`
+        .safe-bottom {
+          padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+        }
+        .scrollbar-hide::-webkit-scrollbar {
+          display: none;
+        }
+        .scrollbar-hide {
+          -ms-overflow-style: none;
+          scrollbar-width: none;
+        }
+        @media (max-width: 1024px) {
+          body {
+            overflow-x: hidden;
+          }
+        }
+      `}</style>
+    </div>
+  );
+}

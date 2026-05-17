@@ -1,0 +1,321 @@
+# Errors & Fixes Log — Memoraize Frontend
+
+---
+
+## [2026-04-24] Plan Enum Mismatch (Đã fix — 2026-04-24)
+
+**Error:** `store/index.ts` dùng `'free'|'pro'|'business'` cho `AuthUser.plan` và `setPlan()`, nhưng `types/index.ts` định nghĩa `User.plan: 'free'|'event'|'business'`. `featureService.ts` cũng dùng `PlanType = 'free'|'pro'|'business'`.
+
+**Affected files:**
+- `src/store/index.ts` — AuthUser interface, setPlan signature
+- `src/services/featureService.ts` — PlanType definition, featureConfigs minPlan
+- `src/components/ui/FeatureSlot.tsx` — reads userPlan from store
+
+**Root cause:** Enum định nghĩa không đồng bộ giữa store và types.
+
+**Fix applied (2026-04-24):**
+1. `store/index.ts`: Đổi `plan?: 'free' | 'pro' | 'business'` → `'free' | 'event' | 'business'` trong AuthUser interface
+2. `store/index.ts`: Đổi `setPlan` signature từ `'pro'` → `'event'`
+3. `featureService.ts`: Đổi `PlanType` từ local definition → `import { PlanType } from '../types'`
+4. `featureService.ts`: Đổi planWeights `'pro': 1` → `'event': 1`
+5. `featureService.ts`: Đổi tất cả minPlan trong featureConfigs từ `'pro'` → `'event'`
+
+**Lesson:** Phải có single source of truth cho plan enum — nên dùng từ `types/index.ts`. Khi định nghĩa enum mới, phải check xem có type đã exists trong types/index.ts chưa.
+
+---
+
+## [2026-04-24] useEventStore dùng mockEvents (Đã fix — 2026-04-24)
+
+**Error:** `store/index.ts` — `useEventStore` init từ `mockEvents` import. Server data không được quản lý bởi React Query.
+
+**Root cause:** Phase 1 placeholder trước khi có real API.
+
+**Fix applied (2026-04-24):** `EventSetup.tsx` đổi từ `useEventStore` sang `useMyEvents()` React Query pattern. Thêm loading skeleton state.
+
+**Lesson:** Server data phải qua React Query, không được init Zustand store với mock data.
+
+---
+
+## [2026-04-24] Bulk operations bypass hooks (Đã fix — 2026-04-24)
+
+**Error:** `ModerationTab.tsx` và `EventModeration.tsx` gọi `mediaApi.approve/reject` trực tiếp trong `handleApproveAll/handleRejectAll` — không qua hooks, không có proper error handling, toast fire ngay lập tức (không đợi mutation complete).
+
+**Fix applied (2026-04-24):** Tạo `useBulkApproveMedia` và `useBulkRejectMedia` hooks trong `useMedia.ts`. Toast fire trong `onSuccess` callback, không phải immediate.
+
+**Lesson:** Tất cả mutations phải qua hooks, không được gọi service trực tiếp từ component.
+
+---
+
+## [2026-04-24] EventDetail N+1 query pattern (Đã fix — 2026-04-24)
+
+**Error:** `EventDetail.tsx` dùng `useMyEvents().find()` — fetch tất cả events rồi find một event. Thêm `?? events[0]` fallback — wrong event sẽ hiển thị mà không có error.
+
+**Fix applied (2026-04-24):** Tạo `useEventDetail(id)` hook trong `useEvents.ts`. `EventDetail.tsx` dùng `useEventDetail(id)` thay vì `useMyEvents().find()`.
+
+**Lesson:** Khi cần single entity, dùng dedicated query — không dùng list query + find.
+
+---
+
+## [2026-04-24] featureService unknown feature default to true (Đã fix — 2026-04-24)
+
+**Error:** `featureService.isFeatureEnabled` return `true` khi feature không tìm thấy — typo trong feature ID sẽ silently grant access.
+
+**Fix applied (2026-04-24):** Đổi default từ `true` → `false` (deny by default).
+
+**Lesson:** Feature gating phải default to deny, không phải default to allow.
+
+---
+
+## [2026-04-24] GuestUploadSheet fake upload simulation (Đã fix — 2026-04-24)
+
+**Error:** `GuestUploadSheet.tsx` dùng requestAnimationFrame loop để simulate upload progress — không có network call thực sự.
+
+**Fix applied (2026-04-24):** Tạo `useGuestUpload` hook với presign→R2→confirm flow. Wire vào `GuestUploadSheet.handleSend`.
+
+**Lesson:** Simulated data trong production code là dangerous — phải có real implementation hoặc clearly marked as stub.
+
+---
+
+## [2026-04-24] Token refresh direct localStorage mutation (Đã fix — 2026-04-24)
+
+**Error:** `client.ts` token refresh mutate localStorage trực tiếp — Zustand in-memory state không sync, gây race condition.
+
+**Fix applied (2026-04-24):** Dùng `useAuthStore.getState().setAuth()` thay vì direct localStorage mutation.
+
+**Lesson:** State management phải qua dedicated APIs — không bypass để mutate underlying storage directly.
+
+---
+
+## [2026-04-24] Duplicate components (Không tồn tại)
+
+**Error:** `EventCard` và `LiveSlideshow` tồn tại ở 2 chỗ — nhưng thực tế `components/event/LiveSlideshow.tsx` không tồn tại trong source, chỉ có trong file history.
+
+**Resolution:** Không cần action — duplicate không tồn tại.
+
+---
+
+## [2026-04-27] Code Standards Audit Follow-up (In Progress)
+
+**Error:** 14 file size violations, 10 naming violations, 4-states gaps, hardcoded URLs from `standards-260424-2055-code-standards-naming-audit.md`
+
+**Status:** Implementation in progress — 4/5 phases completed
+
+**Already fixed by previous sessions:**
+- Orphaned `src/components/event/` — removed
+- `featureService.ts` mockEvents import — removed
+- ModerationTab/EventModeration direct calls — now uses hooks
+- GuestUploadSheet simulation — now uses real hook
+- `endpoints.ts` — now exists
+- auth.api.ts — fully wired
+
+**Fixed in this session (2026-04-27):**
+- TypeScript `any` types — useEvents.ts:50, store/index.ts:19 → fixed
+- GuestsTab mock data → replaced with `useGuests(eventId)` hook + guest.api.ts (with mock fallback + TODO)
+- Page naming → all 10 pages renamed with Page suffix (manually executed)
+- External URLs → created src/config/external-urls.ts, updated 7 production files
+
+**Still needs fixing:**
+1. 8 files >200 lines (Phase 3 — IN PROGRESS)
+
+**Lesson:** Parallel agents + manual execution = efficient. Agent found import issues, I executed renames.
+
+---
+
+## [2026-04-27] Import Path Resolution Errors After Refactor
+
+**Error:** Sau khi refactor thành công các file lớn (Phase 3), dev server báo lỗi "Failed to resolve import" tại nhiều file trong `src/features/events/pages/host/components/`.
+
+**Nguyên nhân:** Khi extract sub-components ra folder `components/`, các import path bị break vì relative paths không được cập nhật đúng số lượng `../`.
+
+**Các lỗi đã phát hiện:**
+
+1. `LiveEventCard.tsx` — import Button từ `../../../../components/ui/Button` (4 levels) → phải là `../../../../../components/ui/Button` (5 levels)
+   - File nằm ở: `src/features/events/pages/host/components/LiveEventCard.tsx`
+   - Target ở: `src/components/ui/Button.tsx`
+   - Path: components/ → pages/host → pages → events → features → src (5 levels up)
+
+2. `StatCard.tsx` — import `cn` từ `../../../../utils` (4 levels) → phải là `../../../../../utils` (5 levels)
+   - File nằm ở: `src/features/events/pages/host/components/StatCard.tsx`
+   - Target ở: `src/utils/index.ts`
+
+3. `DashboardEmptyState.tsx` — export name `EmptyState` nhưng import `DashboardEmptyState`
+   - Fix: đổi `export const EmptyState` → `export const DashboardEmptyState`
+
+**Số lượng lỗi tiềm năng:** Nhiều file trong `src/features/events/pages/host/components/` có thể có cùng vấn đề import path.
+
+**Root cause:** Refactor agent extract components nhưng không tự động fix relative import paths. Mỗi level của `../` tương đương 1 directory lên.
+
+**Path calculation method:**
+- File tại: `src/features/events/pages/host/components/LiveEventCard.tsx`
+- Target: `src/components/ui/Button.tsx`
+- Đếm levels: 
+  - `../` = events (1)
+  - `../../` = pages (2)  
+  - `../../../` = host (3)
+  - `../../../../` = events (4) ← SAI
+  - `../../../../../` = features (5)
+  - `../../../../../../` = src (6) ← QUÁ
+  - `../../../../../components/ui/Button` = đúng (5 levels up + components/ui/Button)
+
+**Fix approach:**
+1. Scan tất cả file trong `src/features/events/pages/host/components/`
+2. Kiểm tra mỗi import có pattern `../../../` hoặc `../../../../` với target bắt đầu bằng `components/` hoặc `utils/`
+3. Tính toán số levels chính xác và fix
+
+**Validation:** `npm run dev` phải chạy without import errors
+
+**Lesson:** Khi refactor move files sang subdirectory, LUÔN luôn fix relative imports ngay lập tức. Nếu không, build sẽ fail và phải trace từng import một.
+
+---
+
+## [2026-04-27] TypeScript Type Errors After Refactor (Đã fix)
+
+**Error:** TypeScript errors xuất hiện sau khi fix import paths, bao gồm:
+
+1. **SettingsTabContent.tsx:260** — `../../../../../types` → `../../../../types`
+2. **types/index.ts** — `PlanType` not exported → Added export
+3. **DashboardPage.tsx** — `EventCard` import missing → Added import
+4. **EventDetailPage.tsx** — 11 type errors với destructuring pattern → Fix `useEventDetail` hook return
+5. **moderation-*.tsx** — `key` prop passed to component → Removed key from JSX
+6. **LiveshowSettings.tsx** — spread type errors → Added type guards
+7. **AppearanceSettings.tsx** — spread type errors → Added type guards
+8. **GuestUploadSheet.tsx** — `occasionId` scope error → Added to props destructuring
+
+**Root cause:** Nhiều lớp refactor để lại type inconsistencies.
+
+**Fix applied (2026-04-27):**
+- 4 parallel agents fix 4 phases of errors
+- Build verification: ✅ `npm run build` passes
+
+**Lesson:** Parallel agents hiệu quả cho việc fix nhiều files cùng lúc. Mỗi agent focus vào 1 phase riêng biệt.
+
+---
+
+## [2026-04-30] Missing Icon Import — Màn hình trắng (Đã fix — 2026-04-30)
+
+**Error:** Màn hình gallery trắng tinh khi join event `kiyeu-12a1`. Không có error message, không có crash report — chỉ trang trắng.
+
+**Affected file:**
+- `src/features/events/pages/guest/components/GuestGalleryView.tsx`
+
+**Root cause:** Component `MediaEmptyState` dùng `Camera` icon từ `lucide-react`, nhưng import đã bị xóa (sau khi remove button "Chia sẻ ngay"). Khi thiếu import:
+- React không nhận ra `Camera` là component hợp lệ
+- JSX parse thất bại → component không render
+- Toàn bộ section bị ẩn → trang trắng
+- Build **không báo lỗi** vì TypeScript vẫn thấy type của `Camera` (default import từ lucide-react có type export)
+
+**Fix applied (2026-04-30):**
+```typescript
+// TRƯỚC (Camera bị xóa khỏi import):
+import { Play } from 'lucide-react';
+
+// SAU (thêm lại Camera):
+import { Play, Camera } from 'lucide-react';
+```
+
+**Lesson:** Khi xóa UI element dùng một icon, phải kiểm tra icon đó có còn được dùng ở chỗ nào khác trong file không — trước khi xóa khỏi import. Build pass ≠ code chạy đúng. TypeScript chỉ check types, không check runtime JSX validity.
+
+**Prevention:** Luôn search toàn bộ file trước khi xóa bất kỳ import nào — đảm bảo không còn usage nào trước khi remove khỏi import statement.
+
+---
+
+## [2026-04-30] Guest Upload Fails on Events with No Occasions (Đã fix — 2026-04-30)
+
+**Error:** Upload thất bại trên event `kiyeu-12a1` với "Cannot read properties of null (reading 'appendChild')" — nhưng event `mnh-tha-25` (đám cưới) upload OK.
+
+**Affected files:**
+- `src/features/events/pages/guest/EventPublicPage.tsx` — sets `activeOccasionId = ''` fallback
+- `src/features/events/pages/guest/components/GuestUploadSheet.tsx` — passes empty string to upload
+- `src/services/mock/interceptor.ts` — route `/api/occasions//upload/presign` fails (404)
+- `src/services/mock/events.ts` — evt-002 has `occasions: []`
+
+**Root cause:** 3-layer cascade failure:
+1. `EventPublicPage` line 73: `setActiveOccasionId(event?.occasions?.[0]?.id ?? '')` — sets empty string when no occasions
+2. `GuestUploadSheet` receives `occasionId: ''` — blocked by toast guard, but sheet still opens
+3. Mock route `/api/occasions//upload/presign` → 404 → react-hot-toast tries to render on unmounted component → `appendChild(null)`
+
+**Fix applied:**
+1. `EventPublicPage.tsx`: Added `hasOccasions`/`isDefaultAlbum` flags; `activeOccasionId` stays `undefined` (not `''`) in default-album mode
+2. `GuestUploadSheet.tsx`: `occasionId` prop type → `string | undefined`; removed blocking toast guard; `handleSend` resolves `undefined` → `'default-album'` placeholder
+3. `GuestGalleryView.tsx`: Occasion tabs bar wrapped with `{event.occasions?.length > 0 && ...}` — hidden in default album mode
+4. `events.ts`: Added `occ-default-kiyeu` occasion to evt-002; added evt-003 (birthday, no occasions)
+5. `interceptor.ts`: Added `resolveOccasionId()` helper — handles placeholder IDs (`"default"`, `"default-album"`, `""`) and falls back to first valid occasion
+
+**Lesson:** Empty string `''` is NOT a valid ID — use `undefined` to represent "no ID" and handle fallback at the point of use. Cascading empty-string fallbacks create hard-to-debug 404s.
+
+---
+
+## [2026-04-30] react-hot-toast appendChild on Null (Đã fix — 2026-04-30)
+
+**Error:** `TypeError: Cannot read properties of null (reading 'appendChild')` at `spoofer.js:13` — not actually in project source. `spoofer.js` is likely a browser extension injecting code.
+
+**Context:** The error occurred because the mock API returned a 404 (occasionId was empty string), and `react-hot-toast` tried to render a toast notification on a component that had already unmounted from the failed navigation/callback chain.
+
+**Fix:** Fixed the root cause (empty occasionId) so the mock API no longer returns 404. No changes to toast library needed.
+
+**Lesson:** "spoofer" / "failspoofer" are likely browser extension names, not project bugs. When seeing errors from unnamed scripts, check if the actual API call succeeded first.
+
+---
+
+## [2026-05-02] Over-engineering EventClosedModal.tsx (Đã fix — 2026-05-02)
+
+**Error:** Agent tạo component riêng `EventClosedModal.tsx` cho popup inline trong khi logic đơn giản chỉ là inline trong `EventPublicPage.tsx`.
+
+**User feedback:** User phản đối việc tách component không cần thiết — "tính năng hiển thị sự kiện đã xây dựng sẵn rồi, chỉ cần check điều kiện đầu vào nếu là closed".
+
+**Fix applied:**
+1. Đã inline popup vào `EventPublicPage.tsx` (sử dụng AnimatePresence)
+2. Xóa `EventClosedModal.tsx` không cần thiết
+3. Logic flow: `handleJoin()` → check `event?.status === 'closed'` → set `showClosedModal(true)`
+
+**Lesson:** KISS principle — inline popup tốt hơn tách component khi logic đơn giản. Không nên tạo component mới chỉ vì "có thể tách ra" nếu component đó chỉ dùng ở 1 nơi duy nhất.
+
+---
+
+## [2026-05-02] MetaRow dùng field không tồn tại trong Event type (Đã fix — 2026-05-02)
+
+**Error:** `GuestEventHeader.tsx` có sub-component `MetaRow` dùng `event.start_date` và `event.address` — không tồn tại trong `Event` type.
+
+**Fields đúng:** `event.starts_at` (not `start_date`), `event.location` (not `address`)
+
+**Fix applied:**
+1. Xóa `MetaRow` sub-component hoàn toàn — user chỉ muốn title + upload button trong header, không cần date/location
+2. Import `Calendar`, `MapPin`, `formatDate` cũng được xóa luôn
+3. Upload button có check `{event.status !== 'closed' && <Button>}`
+
+**Lesson:** Khi xây dựng component, phải verify fields tồn tại trong type trước. Thay vì tạo MetaRow dùng sai field, có thể hỏi user hoặc check spec trước khi implement.
+
+---
+
+## [2026-05-02] Dead props isLocked trong GuestGalleryView (Đã fix — 2026-05-02)
+
+**Error:** `GuestGalleryView` interface có prop `isLocked: boolean` — prop được truyền từ `EventPublicPage` nhưng không hề được sử dụng trong component.
+
+**Root cause:** Props được thêm vào interface nhưng logic không implemented, sau đó bị bỏ quên.
+
+**Fix applied:**
+1. Xóa `isLocked` khỏi `GuestGalleryViewProps` interface
+2. Xóa `isLocked` trong destructuring tại function signature
+3. Xóa `isLocked` prop khi gọi `GuestGalleryView` trong `EventPublicPage.tsx`
+
+**Lesson:** Dead props = code smell. Trước khi thêm prop, phải có use case rõ ràng. Prop không sử dụng = technical debt, nên remove sớm.
+
+---
+
+## [2026-05-02] BRAND token violations trong GuestJoinScreen (Đã fix — 2026-05-02)
+
+**Error:** `GuestJoinScreen.tsx` dùng các token không đúng BRAND_SYSTEM:
+- `text-stone-600` → phải `text-warm-600`
+- `text-stone-300` → phải `text-warm-400`
+- `bg-white` → phải `bg-cream-50`
+- `rounded-full` → phải `rounded-pill`
+
+**Fix applied:**
+- Line 65, 123: `bg-white` → `bg-cream-50`
+- Line 127: `text-stone-600` → `text-warm-600`
+- Line 131: `text-stone-300` → `text-warm-400`
+- Line 142: `rounded-full` → `rounded-pill`
+
+**Lesson:** Theo BRAND_SYSTEM, page bg = `cream-50`, small text (<18px) trên light bg = `warm-600`, button shape = `rounded-pill`. Dùng grep để scan trước khi implement để tránh violations.
+
+---

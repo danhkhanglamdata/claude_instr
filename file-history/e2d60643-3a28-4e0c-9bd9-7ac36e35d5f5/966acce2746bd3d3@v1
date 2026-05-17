@@ -1,0 +1,159 @@
+import React from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { Calendar, MapPin } from 'lucide-react';
+import { cn } from '../../../../../utils';
+import { Event } from '../../../../../types';
+import { PLACEHOLDER_IMAGES } from '../../../../../config/external-urls';
+
+interface GuestJoinScreenProps {
+  event: Event;
+  /** Called immediately on button click — no name collected at this step */
+  onJoin: (name: string) => void;
+}
+
+/**
+ * Full-bleed landing screen shown before guest joins.
+ * Cover image fills 100% of the viewport — all content overlays on top.
+ * Content order (bottom overlay): Title → Subtitle → Date → Location → CTA
+ */
+export const GuestJoinScreen: React.FC<GuestJoinScreenProps> = ({ event, onJoin }) => {
+  const [currentBgIndex, setCurrentBgIndex] = React.useState(0);
+
+  // Memoize backgrounds array — tránh tạo array mới mỗi render gây slideshow reset
+  const backgrounds = React.useMemo(() =>
+    event.settings?.album_backgrounds?.length
+      ? event.settings.album_backgrounds
+      : [event.cover_image_url].filter(Boolean) as string[],
+    [event.settings?.album_backgrounds, event.cover_image_url]
+  );
+
+  // Rotate slideshow every 4.5s when multiple backgrounds exist
+  React.useEffect(() => {
+    if (backgrounds.length <= 1) return;
+    const interval = setInterval(() => {
+      setCurrentBgIndex(prev => (prev + 1) % backgrounds.length);
+    }, 4500);
+    return () => clearInterval(interval);
+  }, [backgrounds.length]);
+
+  const currentBg =
+    backgrounds[currentBgIndex] || `${PLACEHOLDER_IMAGES.PICSUM}/seed/join/1920/1080`;
+
+  // Format date as DD.MM.YYYY
+  const formatDate = (dateStr: string | null | undefined) => {
+    if (!dateStr) return '';
+    try {
+      const d = new Date(dateStr);
+      const day = d.getDate().toString().padStart(2, '0');
+      const month = (d.getMonth() + 1).toString().padStart(2, '0');
+      return `${day}.${month}.${d.getFullYear()}`;
+    } catch {
+      return dateStr;
+    }
+  };
+
+  // Vietnamese label for event type badge
+  const typeLabel = (() => {
+    switch (event.event_type) {
+      case 'wedding':   return 'Đám cưới';
+      case 'birthday':  return 'Sinh nhật';
+      case 'corporate': return 'Sự kiện doanh nghiệp';
+      case 'party':     return 'Tiệc tùng';
+      case 'travel':    return 'Du lịch';
+      case 'yearbook':  return 'Kỉ yếu';
+      case 'other':     return 'Sự kiện khác';
+      default:          return null;
+    }
+  })();
+
+  return (
+    // Full-bleed container — image covers entire viewport
+    <div className="relative min-h-screen overflow-hidden">
+
+      {/* ── Background image (absolute fill) ── */}
+      <AnimatePresence mode="wait">
+        <motion.img
+          key={currentBg}
+          src={currentBg}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 2.5 }}
+          className="absolute inset-0 w-full h-full object-cover"
+          referrerPolicy="no-referrer"
+          alt=""
+        />
+      </AnimatePresence>
+
+      {/* ── Gradient scrim: transparent top → dark bottom ──
+          gradient-to-t = bottom is "from", top is "to"
+          Heavy dark at bottom so white text is always readable */}
+      <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-black/15" />
+
+      {/* ── Event type badge — top-left ── */}
+      {typeLabel && (
+        <div className="absolute top-4 left-4 z-10 bg-black/40 backdrop-blur-md px-2.5 py-1 rounded-full border border-white/10">
+          <span className="text-[10px] font-bold text-white tracking-widest uppercase">
+            {typeLabel}
+          </span>
+        </div>
+      )}
+
+      {/* ── Info block — sát badge loại sự kiện (top-[10%] = ~10% từ trên) ── */}
+      <div className="absolute top-[10%] left-0 right-0 z-10 px-6 flex flex-col gap-4">
+
+        {/* 1. Event title — Playfair Display italic */}
+        <h1
+          className="text-white font-bold leading-[1.15] tracking-wide break-words"
+          style={{
+            fontFamily: 'Playfair Display, serif',
+            fontStyle: 'italic',
+            fontSize: '2.25rem',
+          }}
+        >
+          {event.title}
+        </h1>
+
+        {/* 2. Subtitle / description — only shown when present */}
+        {event.subtitle && (
+          <p className="text-white/80 text-[14px] leading-[1.6] italic font-medium break-words">
+            &ldquo;{event.subtitle}&rdquo;
+          </p>
+        )}
+
+        {/* 3. Date + Location meta */}
+        <div className="flex flex-col gap-1.5">
+          {event.starts_at && (
+            <div className="flex items-center gap-2 text-white/75">
+              <Calendar className="w-4 h-4 shrink-0" />
+              <span className="text-[13px] font-medium tracking-wide">
+                {formatDate(event.starts_at)}
+              </span>
+            </div>
+          )}
+          {event.location && (
+            <div className="flex items-center gap-2 text-white/75">
+              <MapPin className="w-4 h-4 shrink-0" />
+              <span className="text-[13px] font-medium tracking-wide">
+                {event.location}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ── CTA button — bám đáy, tách khỏi info block ── */}
+      <div className="absolute bottom-0 left-0 right-0 z-10 px-6 pb-12">
+        <button
+          onClick={() => onJoin('')}
+          className={cn(
+            'w-full bg-orange-500 text-white py-3.5 rounded-pill font-bold text-[14px]',
+            'shadow-[0_8px_16px_-4px_rgba(255,107,53,0.4)]',
+            'active:scale-[0.98] transition-all hover:bg-orange-600'
+          )}
+        >
+          Tham gia nào!
+        </button>
+      </div>
+    </div>
+  );
+};

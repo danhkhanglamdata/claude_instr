@@ -1,0 +1,243 @@
+# Sessions — 2026-05-16
+
+## [10:20] BE Specification Audit & Rewrite
+
+**Objective:** Rà soát toàn bộ tài liệu BE hiện có, viết lại các spec đầy đủ/chính xác cho việc xây dựng BE.
+
+**Context:** User muốn build BE sau khi FE đã hoàn thành. Stack: Java Spring Boot + PostgreSQL + Redis + Cloudflare R2 + Sepay/VietQR cho pricing. User chỉ ra `project_in4/BACKEND_SPEC.md` vừa được thêm vào và yêu cầu tham khảo + kiểm tra các file BE cũ có liên quan trong `/plans` và `/docs`. Cho phép bỏ/replace file không phù hợp.
+
+### Trao đổi chính
+- Q: Plan tiers — pricing doc có 4 tier vs FE 3 tier?
+- A: 4 tiers (per pricing doc): trial / memory / special_day / moment
+- Q: Plan scope per-event hay subscription?
+- A: Per-event one-time
+- Q: URL prefix /api vs /api/v1?
+- A: BE align về /api/ (FE source of truth)
+- Q: Scope v1?
+- A: Tất cả: Email auth, Google OAuth, Sepay payment, Coupon
+
+### Phát hiện chính khi rà soát
+
+**`project_in4/BACKEND_SPEC.md` (file user vừa thêm) có 7 vấn đề nghiêm trọng:**
+1. Payment dùng MoMo+VNPay (sai — user muốn Sepay+VietQR)
+2. Plan name `pro` (sai — FE dùng `business`, pricing doc dùng `trial/memory/special_day/moment`)
+3. Có module Admin (vi phạm CLAUDE.md "Build Host + Guest only")
+4. Package `vn.memoraize` (sai — BE thật là `com.example.joysnap`)
+5. Custom fields system (vi phạm YAGNI — FE chưa có UI)
+6. Event type enum thiếu giá trị
+7. URL `/api/v1/...` (FE expect `/api/...`)
+
+**Code BE thực tế tại `./backend/`** lệch nghiêm trọng với FE contract:
+- User entity: dùng `username` not `email`, `fullname` len 20, FK role
+- Event entity: schema flat khác hẳn (name/eventDate/address/creatorId/font/joinButtonText...)
+- MediaFile: polymorphic `entityType` + `uploadToken` cookie thay vì `event_id+occasion_id+X-Session-ID`
+- PackagePlans: chỉ có 1 cột (rỗng)
+- EventController hoàn toàn rỗng
+
+**`docs/event-pricing-and-r2-cost-model.md` là gem ẩn** — đã có sẵn 4-tier pricing model chi tiết theo VN market benchmark.
+
+### Quyết định kỹ thuật (đã chốt với user)
+
+- **Plan model**: 4-tier per-event one-time
+  - `trial` (Dùng Thử) - 0 VND - 50 photos
+  - `memory` (Kỷ Niệm) - 199k - 500 photos / 5 videos
+  - `special_day` (Ngày Đáng Nhớ) - 349k - 2000 photos / 20 videos / liveshow / moderation / export
+  - `moment` (Trọn Khoảnh Khắc) - 699k - 5000 photos / 60 videos / advanced everything
+
+- **URL prefix**: `/api/...` (KHÔNG `/v1/`)
+- **Package**: giữ `com.example.joysnap`
+- **Email**: Resend (qua WebClient, đã có)
+- **Guest auth**: `X-Session-ID` header (bỏ cookie `UPLOAD_TOKEN`)
+- **`users.plan` column**: bỏ — derive từ active subscription
+- **Admin app**: KHÔNG có v1, plan/coupon seed Flyway
+- **OAuth**: Google v1
+- **Coupon**: có v1, code + percent/fixed + per-user redemption
+
+### Files thay đổi (tất cả markdown)
+
+**`project_in4/` (high-level spec):**
+- `BACKEND_SPEC.md` — **REPLACE toàn bộ** (~750 LOC) với phiên bản đúng: 4-tier per-event, Sepay/VietQR, no Admin, URL `/api/`, plan slugs đúng, scope đủ OAuth+Coupon
+- `BACKEND_SAAS_STANDARDS.md` — thêm callout box ở đầu với 10 quyết định project-specific
+
+**`docs/` (detailed):**
+- `payment-sepay-vietqr-spec.md` — **NEW** (~480 LOC): Sepay setup, VietQR format, payment flow E2E, webhook contract, idempotency, edge cases, FE integration, sandbox/prod, checklist
+- `backend-api-spec.md` — **rewrite** (~600 LOC): URL prefix `/api/`, full 13 sections, đủ endpoint Auth/Event/Occasion/Media/Liveshow/Plan/Payment/Coupon/Webhook, rate limits, CORS, error codes, change log
+- `db-schema.md` — **rewrite** (~430 LOC): 13 tables/sections, ERD, conventions, full schema cho users/events/occasions/media/plans/event_subscriptions/payments/coupons/coupon_redemptions/refresh_tokens/password_reset_tokens, indexes, seed data V8, migration file layout, JPA mapping notes, BC notes
+- `backend-requirements.md` — **rewrite** (~210 LOC): status table, 16 mismatches priority P0-P2, integration checklist 7 phases, FE side tasks, security alignment, perf targets, non-goals, unresolved
+- `system-architecture.md` — targeted edits: URL prefix, controller list expanded, Sepay+Banks added to diagram, MOCK_FALLBACK env-driven, REST endpoint table updated, Payment Flow section new, Plan & Quota Model section new
+- `project-roadmap.md` — targeted edits: Phase 3-7 restructured, technical debt table, decision log with dates
+
+### Vấn đề & Cách fix
+
+- **Conflict 4 tiers (pricing) vs 3 tiers (FE)**: User chọn 4 tiers → FE sẽ cần update sau (out of scope today, đã ghi rõ trong project-roadmap Phase 5 FE tasks).
+- **Cũ `project_in4/BACKEND_SPEC.md` có conflict** với CLAUDE.md (Admin app) và pricing doc — REPLACE hoàn toàn thay vì patch.
+- **BACKEND_SAAS_STANDARDS.md** đã khá tốt — chỉ thêm 1 callout box quyết định project, không rewrite (token-efficient).
+
+### Files KHÔNG đụng đến
+
+- `project_in4/README_Project.md` — FE-only README, nội dung cũ về 3-role/MoMo/VNPay nhưng không block BE work (sẽ update riêng khi cần)
+- `project_in4/rules_for_CLAUDE.md` — FE-only rules
+- `project_in4/BRAND_SYSTEM.md`, `tailwind.config.js` — FE design tokens
+- `docs/code-standards-backend.md` — đã tốt, không cần update
+- `plans/260504-2133-java-backend-memoraize/` — giữ làm reference (có valuable FE↔BE Integration Gaps section), không reuse content trực tiếp vì sai payment/scope
+- BE code thực tế (`backend/`) — chỉ document target shape, refactor code sẽ làm sau khi user yêu cầu
+
+### State cuối
+
+- Đã xong: 7 files cập nhật/tạo mới hoàn toàn (1 replace + 1 new + 5 rewrite + 2 targeted-edit), tất cả đều dưới ngưỡng 800 LOC
+- Còn pending: 
+  - User sẽ cung cấp yml file với PostgreSQL/Redis credentials → cập nhật env vars examples
+  - Implement BE Phase 3-4 (rebuild entities, migrations, modules) — user chưa yêu cầu code, chỉ yêu cầu spec
+- Bước tiếp theo gợi ý:
+  - Khi user yêu cầu code → tạo plan dir `plans/YYMMDD-HHMM-be-foundation-rebuild/` theo Phase 3 trong `BACKEND_SPEC.md` §17
+  - Bắt đầu từ Flyway + migration + entity rebuild (User → Event → Occasion → Media → Plan → Subscription → Payment → Coupon)
+  - Mỗi entity refactor: viết + migration + repo + service + controller + DTO + mapper + unit test
+
+---
+
+## [15:20] Merge Deferred Features vào BE Spec tổng thể
+
+**Objective:** Bổ sung chi tiết các non-goals v1 từ `codex_docs/backend-deferred-features.md` vào tài liệu spec BE để có cái nhìn tổng thể, sẵn sàng đi vào implementation từng phase.
+
+**Context:** User muốn thống nhất tài liệu BE hoàn chỉnh — gộp brainstorm `backend-deferred-features.md` (13 deferred features đã brainstorm) vào `backend-requirements.md` và `project-roadmap.md`. Đi sâu env/credentials sẽ làm sau khi implementation.
+
+### Trao đổi chính
+- Q: Xử lý `codex_docs/backend-deferred-features.md` sau merge?
+- A: Giữ làm appendix reference
+
+### Quyết định kỹ thuật
+
+- **Cấu trúc merge** theo gợi ý §17 của file brainstorm:
+  - `backend-requirements.md` §9 giữ summary table (1 dòng/feature)
+  - `backend-requirements.md` §10 thêm detail 4 groups (Ops / Revenue / Product / Enterprise) với scope + why + future BE surface + integration notes cho 13 features
+  - `backend-requirements.md` §11 thêm activation sequencing + internal dependency map
+  - `backend-requirements.md` §12 split unresolved thành "v1" và "post-v1"
+
+- **Roadmap restructure:** Phase 6 (cũ là 1 list 8 candidate) → tách Phase 6a/6b/6c/6d theo nhóm trong requirements, mỗi phase có trigger gate rõ:
+  - 6a Operational Maturity — trigger: revenue + user thật → Admin/Audit/Refund/Multi-instance SSE
+  - 6b Revenue & Pricing — trigger: pricing data → Archive add-on/Prorate/Export jobs
+  - 6c Product Expansion — trigger: user feedback → Comment/Co-host/Custom fields/Resumable upload
+  - 6d Enterprise — trigger: B2B lead → Multi-tenancy/i18n
+
+- **Activation criteria 5-điểm** (product decision + FE flow + API contract + DB schema + security notes) — bắt buộc trước khi mở scope deferred.
+
+- **Internal dependency** ghi rõ: Refund cần Audit; Prorate cần Audit; Comment cần moderation v1 stable; Multi-tenancy đánh giá co-host trước.
+
+### Files thay đổi
+
+- `docs/backend-requirements.md` — §9 thay list non-goals → summary table 13 rows + activation criteria; thêm §10 (Deferred Features Detail, 4 groups, ~160 LOC); thêm §11 (Activation Sequencing); §12 unresolved split v1/post-v1
+- `docs/project-roadmap.md` — Phase 6 restructure thành 6a-6d với trigger + dependency; Technical Debt table expand chi tiết deferred features theo phase mapping; Decision Log thêm dòng post-v1 deferred features
+- `memory/sessions/2026-05-16.md` — append session này
+- `memory/sessions/INDEX.md` — bump count 1→2, mô tả thêm merge
+
+### Files KHÔNG đụng
+
+- `codex_docs/backend-deferred-features.md` — giữ làm appendix reference (user quyết định)
+- `backend-api-spec.md`, `db-schema.md`, `payment-sepay-vietqr-spec.md` — không cần update vì deferred features chưa có contract cụ thể
+- `system-architecture.md` — kiến trúc v1 không đổi, deferred features sẽ update khi mở phase tương ứng
+
+### State cuối
+
+- Đã xong: BE spec tổng thể đã đầy đủ — bao gồm v1 scope (§1-§8) + non-goals chi tiết (§10-§11) + unresolved questions split (§12). Roadmap có lộ trình rõ từ Phase 3 (BE foundation) → Phase 5 (launch) → Phase 6a-6d (post-v1 expansion theo trigger).
+- Còn pending:
+  - Khi user yêu cầu code, bắt đầu Phase 3 (BE Foundation Refactor) theo plan đã viết
+  - Env credentials (Sepay, Postgres, Redis, JWT, Google OAuth) — user sẽ cung cấp khi đi sâu implementation
+- Bước tiếp theo gợi ý: User trigger plan dir `plans/YYMMDD-HHMM-be-foundation-rebuild/` để bắt đầu Phase 3 implementation
+
+---
+
+## [15:30] Promote toàn bộ "non-goals v1" thành v1 scope (full unified BE spec)
+
+**Objective:** User correction — không còn khái niệm "post-v1" / "deferred". 13 extended features đều được build trong v1. Tài liệu BE phải đầy đủ contract (API + DB + architecture) để khi vào implementation không cần brainstorm nữa.
+
+**Context:** Section trước (15:20) đã merge brainstorm nhưng giữ framing "post-v1 deferred". User clarify: tất cả 13 features đều v1 scope, brainstorm là "how-to" sẵn rồi.
+
+### Trao đổi chính
+- Q: Scope merge — tất cả 13 features vào v1, hay loại trừ enterprise?
+- A: Tất cả 13 features vào v1 (full Ops + Revenue + Product + Enterprise)
+- Q: Mức chi tiết spec?
+- A: Full spec luôn (requirements + roadmap + API endpoints + DB tables + architecture)
+
+### Quyết định kiến trúc (chốt với user)
+
+- **Admin app v1 IN scope** — auth/JWT signing key riêng (KHÔNG dùng chung user JWT), audit log bắt buộc trên mọi mutation, role-based (`super_admin/admin/support`)
+- **Audit log v1 IN scope** — `audit_events` append-only, `@Auditable` aspect + explicit `AuditLogger.log()`, async log
+- **Refund API v1 IN scope** — Sepay không refund tự động, BE chỉ track state, admin mark refunded sau khi banking transfer thủ công, email notification
+- **Multi-instance SSE v1 IN scope** — `SseEmitterManager` interface với 2 impl (`InMemory` + `RedisPubSub`), config `app.sse.transport`, FE endpoint không đổi
+- **Archive add-on v1 IN scope** — `original_r2_key` + `original_size_bytes` thêm vào media table, `archive_purchases` table, plan `moment` 199k VND/event, 12 months TTL
+- **Prorate v1 IN scope** — `PricingEngine` + `payment_adjustments` table, `POST /api/payments/preview` trả breakdown, BE re-compute khi confirm
+- **Export jobs v1 IN scope** — `export_jobs` table + Spring `@Async` worker, ZIP qua streaming R2, PDF qua iText, plan gate (special_day=ZIP, moment=ZIP+PDF), 7-day artifact TTL
+- **Comment threading v1 IN scope** — 1-cấp reply, `comments` table với `parent_comment_id`, SSE event extension `comment.added`, soft delete + moderation
+- **Co-host v1 IN scope** — `event_members` table + `EventPermissionEvaluator` replace `host_id` check trong toàn bộ services, roles owner/editor/moderator/viewer với matrix riêng, plan gate `moment` only
+- **Custom fields v1 IN scope** — `event_form_fields` + `guest_responses` tables, validation tích hợp upload confirm, plan gate `special_day` + `moment`
+- **Resumable upload v1 IN scope** — `upload_sessions` table + R2 multipart API, trigger cho file > 50MB, client PUT chunks trực tiếp R2 (không proxy qua BE)
+- **Multi-tenancy v1 IN scope** — `organizations` + `organization_members`, `events.organization_id` + `payments.organization_id` nullable, `OrgPermissionEvaluator`, co-host vẫn parallel
+- **i18n v1 IN scope** — `MessageSource` + `messages_{vi,en}.properties`, `users.preferred_locale` column, locale negotiation qua `Accept-Language`, error code KHÔNG localize, email body localize
+
+### Files thay đổi (full rewrite scope)
+
+- **`docs/backend-requirements.md`** (~560 LOC):
+  - Header decisions: bỏ "Admin app: KHÔNG có v1", add "Admin app: có v1, auth/RBAC riêng"
+  - §2 IMPLEMENTATION STATUS: tách thành 2.1 Core (Phase 3-4) + 2.2 Extended (Phase 5a-d, 14 module rows mới)
+  - §3 MISMATCHES: extend từ 16 → 29 mismatches, thêm 13 dòng cho extended modules priority P3
+  - §9 NON-GOALS — RENAME thành "EXTENDED v1 MODULES SUMMARY" (13 row table)
+  - §10 — RENAME thành "EXTENDED v1 MODULES DETAIL" — mỗi module có `Scope / Data model / API / Integration notes` đủ để code không cần brainstorm
+  - §11 — RENAME "v1 BUILD SEQUENCING" với internal dependency rõ
+  - §12 — Unresolved questions, list 8 open design questions cho extended modules (max members, chunk size, PDF layout, etc.)
+- **`docs/project-roadmap.md`** (~310 LOC):
+  - Phase 5 RESTRUCTURE thành Phase 5 BE Extended Modules với 5a/5b/5c/5d sub-phases, mỗi sub có task list chi tiết
+  - Phase 6 ĐỔI thành Integration + Launch (was Phase 5)
+  - Phase 7 giữ Quality & Hardening
+  - Technical Debt table: extended modules P3 (v1 scope)
+  - Decision Log: "v1 scope tổng thể — 13 extended modules"
+- **`docs/db-schema.md`** (~838 LOC, vượt 800 soft cap nhưng cần thiết):
+  - Add `preferred_locale` to users
+  - Add `organization_id` to events + payments
+  - Add `original_r2_key` + `original_size_bytes` + `original_archived_at` to media
+  - Add `purchase_type` to payments, extend `status` enum với refund states
+  - Add `allow_custom_fields` + `archive_addon_price_vnd` to plans
+  - Update plan seed V8 với 2 cột mới
+  - Add §10 OPS group: admin_users, audit_events, refund_requests
+  - Add §11 REVENUE group: archive_purchases, payment_adjustments, export_jobs
+  - Add §12 PRODUCT group: comments, event_members, event_form_fields, guest_responses, upload_sessions
+  - Add §13 ENTERPRISE group: organizations, organization_members
+  - Add §14 extended indexes
+  - Update migration layout với V10-V29 cho extended modules
+  - Update §17 BC notes, §18 unresolved notes (bỏ "Audit log chưa cần v1" + "Multi-tenancy không có v1")
+  - Update ERD diagram với extended tables
+- **`docs/backend-api-spec.md`** (~1083 LOC, vượt 800 cần thiết cho canonical contract):
+  - Add §12 Admin API (auth + resource management)
+  - Add §13 Refund API
+  - Add §14 Archive add-on
+  - Add §15 Payment preview (prorate)
+  - Add §16 Export jobs
+  - Add §17 Comment threading + SSE event extension
+  - Add §18 Co-host invite
+  - Add §19 Custom fields
+  - Add §20 Resumable upload
+  - Add §21 Organizations
+  - Add §22 i18n (locale negotiation)
+  - Add §23 Extended rate limits
+  - Update change log + 8 new unresolved questions
+- **`docs/system-architecture.md`** (~586 LOC):
+  - Backend Source Layers table: expanded Controller / Service / Repository / Entity / Mapper / Config / Scheduler rows với toàn bộ extended classes
+  - REST Endpoint Contract: thêm 11 dòng cho extended modules
+  - Extended Modules Architecture section mới (Phase 5a-d) — kiến trúc service-level cho từng module
+  - Known Gaps section: cập nhật "extended modules chưa code (spec only)" + "FE admin panel/comment/co-host/custom-fields UI chưa có"
+
+### Files KHÔNG đụng
+
+- `docs/payment-sepay-vietqr-spec.md` — Sepay flow không đổi, vẫn dùng `purchase_type='plan'`. Archive add-on dùng cùng flow với `purchase_type='archive_addon'` (đề cập trong api-spec §14)
+- `project_in4/BACKEND_SPEC.md` — high-level spec, đã rewrite ở session [10:20], không cần update extended modules
+- `codex_docs/backend-deferred-features.md` — appendix reference (user quyết định giữ)
+
+### State cuối
+
+- Đã xong: 5 file BE spec rewrite/extended để cover toàn bộ v1 scope (core + 13 extended modules). Tài liệu đủ contract chi tiết (API endpoints + DTOs + DB tables + indexes + migrations + architecture notes) để bắt đầu implementation Phase 3 → 5d.
+- Còn pending:
+  - User trigger plan dir cho Phase 3 implementation
+  - Env credentials sẽ cung cấp khi vào implementation phase
+  - 8 unresolved design questions trong api-spec §25 và backend-requirements §12 cần trả lời khi đi vào Phase 5 chi tiết (max co-host members, PDF layout, chunk size default, etc.)
+- Bước tiếp theo:
+  - Implementation order theo build sequencing: Phase 3 (foundation) → Phase 4 (core) → Phase 5a (Ops) → Phase 5b (Revenue) → Phase 5c (Product) → Phase 5d (Enterprise) → Phase 6 (Integration + Launch) → Phase 7 (Quality, parallel)
+  - Khi user yêu cầu code, tạo plan dir `plans/YYMMDD-HHMM-be-phase-3-foundation/` đầu tiên

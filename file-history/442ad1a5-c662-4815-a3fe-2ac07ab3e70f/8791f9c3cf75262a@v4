@@ -1,0 +1,563 @@
+import React, { useState } from 'react';
+import { Camera, Heart, ChevronRight, X, Upload, Check } from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
+import toast from 'react-hot-toast';
+import { Button } from '../../../../../components/ui/Button';
+import { Textarea } from '../../../../../components/ui/Input';
+import { cn } from '../../../../../utils';
+import { Event } from '../../../../../types';
+import { useGuestUpload } from '../../../../../hooks/api/useMedia';
+
+export const TEXT_BACKGROUNDS = [
+  { id: 'default', class: 'bg-white text-warm-900', label: 'Mặc định' },
+  { id: 'bg1', class: 'bg-[url("https://images.unsplash.com/photo-1557683316-973673baf926?w=400&q=80")] bg-cover bg-center text-warm-900', label: 'Nền 1' },
+  { id: 'bg2', class: 'bg-[url("https://images.unsplash.com/photo-1557682250-33bd709cbe85?w=400&q=80")] bg-cover bg-center text-warm-900', label: 'Nền 2' },
+  { id: 'bg3', class: 'bg-[url("https://images.unsplash.com/photo-1557682224-5b8590cd9ec5?w=400&q=80")] bg-cover bg-center text-warm-900', label: 'Nền 3' },
+  { id: 'bg4', class: 'bg-[url("https://images.unsplash.com/photo-1579546929518-9e396f3cc809?w=400&q=80")] bg-cover bg-center text-warm-900', label: 'Nền 4' },
+  { id: 'bg5', class: 'bg-[url("https://images.unsplash.com/photo-1557682260-96773eb01377?w=400&q=80")] bg-cover bg-center text-warm-900', label: 'Nền 5' },
+  { id: 'bg6', class: 'bg-[url("https://images.unsplash.com/photo-1508615039623-a25605d2b022?w=400&q=80")] bg-cover bg-center text-warm-900', label: 'Nền 6' },
+];
+
+/* ─────────────────────────────────────────────────────────────
+   GuestUploadSheet — redesigned 2-choice upload flow
+
+   Step 0: 2-column grid — "Upload Ảnh/Video" | "Gửi lời nhắn"
+   Step 1A: File picker + thumbnails (72px) + wish text
+   Step 1B: Full textarea for text-only messages
+   Step 2: Sending (loading)
+   Step 3: Success — check icon + 2 buttons
+   Step 4: Thank-you card (if event.auto_thank_you)
+
+   Design specs from plan Phase 6:
+   - Handle: 40×4px, rounded-2, centered
+   - Backdrop: rgba(0,0,0,0.45) blur(2px)
+   - Panel: rounded-t-3xl, shadow-modal
+   - Choice grid: 1fr 1fr, gap-3, h-120 rounded-2xl
+   - Thumbnails: 72×72px, rounded-xl, border-orange-500
+   - Send button: h-52px, rounded-pill
+   - Success: green circle (#DCFCE7) with check icon
+   ───────────────────────────────────────────────────────────── */
+
+interface GuestUploadSheetProps {
+  event: Event;
+  occasionId: string | undefined;
+  occasionTitle: string;
+  guestName: string;
+  isAnonymous?: boolean;
+  isOpen: boolean;
+  initialType?: 'media' | 'text';
+  onClose: () => void;
+  onSuccess?: () => void;
+}
+
+type SheetStep = 0 | 1 | 2 | 3 | 4;
+type UploadType = 'media' | 'text';
+
+export const GuestUploadSheet: React.FC<GuestUploadSheetProps> = ({
+  event,
+  occasionId,
+  occasionTitle: _occasionTitle,
+  guestName,
+  isAnonymous = false,
+  isOpen,
+  initialType = 'media',
+  onClose,
+  onSuccess,
+}) => {
+  const [step, setStep] = React.useState<SheetStep>(0);
+  const [uploadType, setUploadType] = React.useState<UploadType>(initialType);
+  const [wishText, setWishText] = React.useState('');
+  const [selectedBgId, setSelectedBgId] = useState('default');
+  const [selectedFiles, setSelectedFiles] = React.useState<File[]>([]);
+  const [previewUrls, setPreviewUrls] = React.useState<string[]>([]);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const cameraInputRef = React.useRef<HTMLInputElement>(null);
+  const [displayName, setDisplayName] = React.useState(guestName);
+  const [showAddMenu, setShowAddMenu] = React.useState(false);
+
+  // Sync initialType when sheet reopens
+  React.useEffect(() => {
+    if (isOpen) {
+      setUploadType(initialType);
+      setStep(0);
+    }
+  }, [isOpen, initialType]);
+
+  // Reset state after sheet closes (delay matches slide-out)
+  React.useEffect(() => {
+    if (!isOpen) {
+      const t = setTimeout(() => {
+        setStep(0);
+        setWishText('');
+        setSelectedFiles([]);
+        setDisplayName(guestName);
+        setShowAddMenu(false);
+        setPreviewUrls(prev => {
+          prev.forEach(url => URL.revokeObjectURL(url));
+          return [];
+        });
+      }, 350);
+      return () => clearTimeout(t);
+    }
+  }, [isOpen]);
+
+  // Revoke object URLs on unmount
+  React.useEffect(() => {
+    return () => {
+      previewUrls.forEach(url => URL.revokeObjectURL(url));
+    };
+  }, [previewUrls]);
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []) as File[];
+    if (files.length === 0) return;
+
+    // Limit to 10 files total
+    const remaining = 10 - selectedFiles.length;
+    const toAdd = files.slice(0, remaining);
+    setSelectedFiles(prev => [...prev, ...toAdd]);
+
+    const newPreviews = toAdd.map(f => URL.createObjectURL(f));
+    setPreviewUrls(prev => [...prev, ...newPreviews]);
+    setShowAddMenu(false);
+    
+    // Clear input so same file can be selected again
+    e.target.value = '';
+  };
+
+  const removeFile = (index: number) => {
+    URL.revokeObjectURL(previewUrls[index]);
+    setSelectedFiles(prev => prev.filter((_, i) => i !== index));
+    setPreviewUrls(prev => prev.filter((_, i) => i !== index));
+  };
+
+  const uploadGuest = useGuestUpload();
+
+  const handleSend = () => {
+    // Resolve occasionId: use default 'default-album' if undefined (no occasions on event)
+    const resolvedOccasionId = occasionId ?? 'default-album';
+
+    if (uploadType === 'text') {
+      if (!wishText.trim()) return;
+      const textFile = new File([wishText], "message.txt", { type: "text/plain" });
+      uploadGuest.mutate(
+        {
+          file: textFile,
+          options: {
+            occasionId: resolvedOccasionId,
+            displayName: isAnonymous ? null : (displayName || null),
+            isAnonymous,
+            caption: wishText,
+            bgStyle: TEXT_BACKGROUNDS.find(b => b.id === selectedBgId)?.class || 'bg-white text-warm-900',
+            onProgress: undefined,
+          },
+        },
+        {
+          onSuccess: () => {
+            const nextStep: SheetStep = event.settings?.is_auto_thank_you_enabled ? 4 : 3;
+            setStep(nextStep);
+            onSuccess?.();
+          },
+        }
+      );
+      return;
+    }
+
+    if (selectedFiles.length === 0) return;
+
+    const file = selectedFiles[0];
+    uploadGuest.mutate(
+      {
+        file,
+        options: {
+          occasionId: resolvedOccasionId,
+          displayName: isAnonymous ? null : (displayName || null),
+          isAnonymous,
+          caption: wishText || undefined,
+          onProgress: undefined,
+        },
+      },
+      {
+        onSuccess: () => {
+          const nextStep: SheetStep = event.settings?.is_auto_thank_you_enabled ? 4 : 3;
+          setStep(nextStep);
+          onSuccess?.();
+        },
+        onError: () => {
+          // Stay on step 1 so user can retry
+        },
+      }
+    );
+  };
+
+  const resetToChoice = () => {
+    setStep(0);
+    setWishText('');
+    setSelectedBgId('default');
+    setSelectedFiles([]);
+    setPreviewUrls(prev => {
+      prev.forEach(url => URL.revokeObjectURL(url));
+      return [];
+    });
+  };
+
+  const canSend =
+    uploadType === 'text' ? wishText.trim().length > 0 : selectedFiles.length > 0;
+
+  if (!isOpen) return null;
+
+  // ── Shared sheet content (steps 0–4) ──
+  const sheetContent = (
+    <>
+      {/* Hidden file input — gallery picker */}
+      <input
+        type="file"
+        ref={fileInputRef}
+        onChange={handleFileChange}
+        multiple
+        accept="image/*,video/*"
+        className="hidden"
+      />
+      {/* Hidden file input — camera capture (iOS/Android) */}
+      <input
+        type="file"
+        ref={cameraInputRef}
+        onChange={handleFileChange}
+        capture="environment"
+        accept="image/*"
+        className="hidden"
+      />
+
+      {/* ── Step 0: 2-choice grid ── */}
+      {step === 0 && (
+        <div className="grid grid-cols-2 gap-3 pb-2">
+          <button
+            onClick={() => { setUploadType('media'); setStep(1); }}
+            className="h-[120px] rounded-[20px] border-[1.5px] border-cream-200 bg-cream-50 flex flex-col items-center justify-center gap-2 hover:border-orange-500/40 hover:bg-white transition-all active:scale-95"
+          >
+            <Camera className="w-7 h-7 text-warm-600" strokeWidth={1.75} />
+            <span className="text-[13px] font-bold text-warm-900 leading-tight text-center px-2">
+              Upload Ảnh/Video
+            </span>
+            <span className="text-[11px] text-warm-400 leading-tight">
+              Chia sẻ khoảnh khắc
+            </span>
+          </button>
+
+          <button
+            onClick={() => { setUploadType('text'); setStep(1); }}
+            className="h-[120px] rounded-[20px] border-[1.5px] border-cream-200 bg-cream-50 flex flex-col items-center justify-center gap-2 hover:border-orange-500/40 hover:bg-white transition-all active:scale-95"
+          >
+            <Heart className="w-7 h-7 text-warm-600" strokeWidth={1.75} />
+            <span className="text-[13px] font-bold text-warm-900 leading-tight text-center px-2">
+              Gửi lời nhắn
+            </span>
+            <span className="text-[11px] text-warm-400 leading-tight">
+              Lời chúc tốt đẹp
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* ── Step 1A: Media upload ── */}
+      {step === 1 && uploadType === 'media' && (
+        <div className="space-y-4">
+          {/* File picker — only shown when no files selected */}
+          {previewUrls.length === 0 && (
+            <div className="space-y-3">
+              {/* Gallery picker */}
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                className="w-full aspect-[16/9] rounded-[20px] border-2 border-dashed border-orange-300 bg-orange-50 flex flex-col items-center justify-center gap-3 hover:bg-orange-50/70 hover:border-orange-500/50 transition-all"
+              >
+                <div className="w-12 h-12 bg-white rounded-xl flex items-center justify-center text-warm-400 border border-cream-200 shadow-sm">
+                  <Upload className="w-8 h-8" strokeWidth={1.5} />
+                </div>
+                <div className="text-center">
+                  <p className="text-[12px] font-bold text-warm-600 uppercase tracking-wide">
+                    Chọn từ Thư viện
+                  </p>
+                  <p className="text-[11px] text-warm-400 mt-1">Ảnh & Video — Tối đa 150MB</p>
+                </div>
+              </button>
+
+              {/* Camera capture — triggers device camera directly */}
+              <button
+                onClick={() => cameraInputRef.current?.click()}
+                className="w-full h-14 rounded-[16px] border-[1.5px] border-cream-200 bg-white flex items-center justify-center gap-3 hover:border-orange-500/40 transition-all active:scale-95"
+              >
+                <Camera className="w-5 h-5 text-warm-600" strokeWidth={1.75} />
+                <span className="text-[13px] font-bold text-warm-900">Chụp ảnh mới</span>
+              </button>
+            </div>
+          )}
+
+          {/* Preview thumbnails — shown after files selected */}
+          {previewUrls.length > 0 && (
+            <>
+              <div className="flex gap-2 flex-wrap pb-1">
+                {previewUrls.map((url, i) => (
+                  <div key={url} className="w-[72px] h-[72px] rounded-xl border-2 border-orange-500 flex-shrink-0 relative overflow-hidden bg-cream-100">
+                    <img src={url} className="w-full h-full object-cover" alt={`Ảnh ${i + 1}`} />
+                    <button onClick={() => removeFile(i)} className="absolute top-1 right-1 bg-white/90 backdrop-blur-sm text-warm-900 rounded-full p-1 shadow-md hover:text-error transition-colors" aria-label="Xoá ảnh">
+                      <X className="w-2.5 h-2.5" />
+                    </button>
+                  </div>
+                ))}
+                {previewUrls.length < 10 && (
+                  <>
+                    {/* Full 2-choice panel — same as initial Step 0 */}
+                    {showAddMenu ? (
+                      <div className="w-full space-y-3">
+                        <button
+                          type="button"
+                          onClick={() => { fileInputRef.current?.click(); setShowAddMenu(false); }}
+                          className="w-full aspect-[16/9] rounded-[20px] border-2 border-dashed border-orange-300 bg-orange-50 flex flex-col items-center justify-center gap-3 hover:bg-orange-50/70 hover:border-orange-500/50 transition-all"
+                        >
+                          <div className="w-12 h-12 bg-white rounded-xl flex items-center justify-center text-warm-400 border border-cream-200 shadow-sm">
+                            <Upload className="w-8 h-8" strokeWidth={1.5} />
+                          </div>
+                          <div className="text-center">
+                            <p className="text-[12px] font-bold text-warm-600 uppercase tracking-wide">Chọn từ Thư viện</p>
+                            <p className="text-[11px] text-warm-400 mt-1">Ảnh & Video — Tối đa 150MB</p>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => { cameraInputRef.current?.click(); setShowAddMenu(false); }}
+                          className="w-full h-14 rounded-[16px] border-[1.5px] border-cream-200 bg-white flex items-center justify-center gap-3 hover:border-orange-500/40 transition-all active:scale-95"
+                        >
+                          <Camera className="w-5 h-5 text-warm-600" strokeWidth={1.75} />
+                          <span className="text-[13px] font-bold text-warm-900">Chụp ảnh mới</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setShowAddMenu(false)}
+                          className="w-full text-center text-[12px] text-warm-400 hover:text-warm-600 transition-colors font-medium"
+                        >
+                          Đóng
+                        </button>
+                      </div>
+                    ) : (
+                      /* Single + button */
+                      <button
+                        type="button"
+                        onClick={() => setShowAddMenu(true)}
+                        className="w-[72px] h-[72px] rounded-xl border-2 border-dashed border-orange-300 bg-orange-50/50 flex flex-col items-center justify-center gap-1 text-orange-400 hover:text-orange-500 hover:border-orange-500/60 transition-all flex-shrink-0"
+                      >
+                        <span className="text-xl font-bold">+</span>
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {/* Wish text + Name + Send — only shown after files selected AND not in add menu */}
+              {!showAddMenu && (
+                <>
+                  <div>
+                    <Textarea
+                      value={wishText}
+                      onChange={e => setWishText(e.target.value)}
+                      placeholder="Thêm lời chúc (tùy chọn)"
+                      className="h-20 text-sm border-cream-200 rounded-xl focus:border-orange-500/40"
+                    />
+                  </div>
+
+                  {/* Name input — shown after files selected */}
+                  <div>
+                    <input
+                      type="text"
+                      value={displayName}
+                      onChange={e => setDisplayName(e.target.value)}
+                      placeholder="Tên của bạn (tùy chọn)"
+                      className="w-full h-12 px-4 text-sm border border-cream-200 rounded-xl focus:border-orange-500/40 bg-white text-warm-900 placeholder:text-warm-400"
+                    />
+                  </div>
+
+                  <Button onClick={handleSend} disabled={!canSend || uploadGuest.isPending} isLoading={uploadGuest.isPending} className="w-full h-[52px] text-[14px] font-bold rounded-pill shadow-btn-primary">
+                    Gửi ngay
+                  </Button>
+                </>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {/* ── Step 1B: Text-only message ── */}
+      {step === 1 && uploadType === 'text' && (
+        <div className="flex flex-col flex-1 relative">
+          <div className="flex flex-col gap-3 h-full pt-1">
+            {/* The Text Area Background */}
+            <div className={cn("w-full max-w-[320px] mx-auto aspect-square rounded-[24px] overflow-hidden flex items-center justify-center p-5 shadow-md border border-black/5 transition-all duration-300", TEXT_BACKGROUNDS.find(b => b.id === selectedBgId)?.class || 'bg-white text-warm-900')}>
+              <textarea
+                value={wishText}
+                onChange={e => {
+                  setWishText(e.target.value);
+                  e.target.style.height = 'auto';
+                  e.target.style.height = e.target.scrollHeight + 'px';
+                }}
+                placeholder="Viết lời chúc..."
+                className="w-full max-h-full bg-transparent resize-none border-none outline-none text-center text-[19px] leading-snug font-bold focus:ring-0 placeholder:text-current/60 placeholder:italic placeholder:font-medium overflow-y-auto"
+                rows={1}
+              />
+            </div>
+
+            {/* Background Picker */}
+            <div className="flex gap-2.5 overflow-x-auto hide-scrollbar py-1 px-4">
+              {TEXT_BACKGROUNDS.map(bg => (
+                <button
+                  key={bg.id}
+                  onClick={() => setSelectedBgId(bg.id)}
+                  className={cn(
+                    "w-10 h-10 flex-shrink-0 rounded-xl border border-black/10 transition-all cursor-pointer shadow-sm relative",
+                    bg.class,
+                    selectedBgId === bg.id ? "ring-2 ring-orange-500 ring-offset-2 scale-110" : "hover:scale-105"
+                  )}
+                  aria-label={`Chọn nền ${bg.label}`}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-auto flex flex-col gap-3 pt-3">
+            {/* Name input */}
+            <input
+              type="text"
+              value={displayName}
+              onChange={e => setDisplayName(e.target.value)}
+              placeholder="Tên của bạn (tùy chọn)"
+              className="w-full h-[50px] px-5 text-[15px] border-[1.5px] border-cream-200 rounded-[16px] focus:border-orange-500/40 bg-white text-warm-900 placeholder:text-warm-400 font-medium transition-colors"
+            />
+
+            <Button onClick={handleSend} disabled={!canSend || uploadGuest.isPending} isLoading={uploadGuest.isPending} className="w-full h-[54px] text-[15px] font-bold rounded-[16px] shadow-btn-primary">
+              Gửi ngay
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* ── Step 3: Success (only when NO thank-you card configured) ── */}
+      {/* Header hidden for step 3 — full-screen success experience, no X button */}
+      {step === 3 && (
+        <div className="py-14 text-center">
+          <motion.div
+            initial={{ scale: 0 }} animate={{ scale: 1 }}
+            transition={{ type: 'spring', damping: 14, stiffness: 260 }}
+            className="w-[72px] h-[72px] rounded-full flex items-center justify-center mx-auto mb-6"
+            style={{ background: '#DCFCE7' }}
+          >
+            <Check className="w-9 h-9" style={{ color: '#15803D' }} strokeWidth={2.5} />
+          </motion.div>
+
+          <h3 className="text-heading-lg text-warm-900 mb-2">Gửi rồi! Đẹp lắm 🎉</h3>
+          <p className="text-warm-600 text-sm font-medium mb-10 max-w-[280px] mx-auto">
+            Ảnh của bạn đang hiển thị trên màn hình lớn.
+          </p>
+
+          <div className="flex flex-col gap-3">
+            <Button onClick={resetToChoice} className="w-full h-[52px] text-[13px] font-bold rounded-[16px] shadow-btn-primary">
+              Upload tiếp
+            </Button>
+            <Button variant="ghost" onClick={onClose} className="w-full h-[52px] text-[13px] font-bold rounded-[16px] border-[1.5px] border-cream-200 bg-white">
+              Quay lại album
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* ── Step 4: Thank-you card ── */}
+      {step === 4 && (
+        <div className="py-10 text-center space-y-8">
+          <div className="relative inline-block">
+            <div className="w-20 h-20 bg-orange-50 rounded-full flex items-center justify-center mx-auto text-orange-500 relative z-10">
+              <Heart className="w-9 h-9 fill-current" />
+            </div>
+            <motion.div
+              animate={{ scale: [1, 1.2, 1], opacity: [0.3, 0.6, 0.3] }}
+              transition={{ duration: 2, repeat: Infinity }}
+              className="absolute inset-0 bg-orange-500/20 rounded-full -z-10"
+            />
+          </div>
+
+          <div className="space-y-4 px-2">
+            <h3 className="text-heading-lg text-warm-900 leading-tight">Cảm ơn bạn!</h3>
+            <div className="max-w-xs mx-auto">
+              <p className="text-warm-600 text-sm font-medium leading-relaxed italic bg-cream-100 p-6 rounded-[1.25rem] border border-cream-200 relative shadow-sm">
+                &ldquo;
+                {event.settings?.thank_you_message ||
+                  'Cảm ơn bạn đã tham gia và chia sẻ những khoảnh khắc tuyệt vời cùng chúng tôi!'}
+                &rdquo;
+                <span className="absolute -bottom-2 -left-2 w-6 h-6 bg-orange-500 rounded-full flex items-center justify-center text-white text-[10px] font-black">♥</span>
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-3 pt-4 px-2">
+            <Button onClick={resetToChoice} className="w-full h-[52px] text-[13px] font-bold rounded-[16px] shadow-btn-primary">
+              Upload tiếp
+            </Button>
+            <Button variant="ghost" onClick={onClose} className="w-full h-[52px] text-[13px] font-bold rounded-[16px] border-[1.5px] border-cream-200 bg-white">
+              Quay lại album
+            </Button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+
+  const sheetTitle =
+    step === 4 ? 'Lời cảm ơn' :
+    step === 0 ? 'Chia sẻ khoảnh khắc' :
+    uploadType === 'text' ? 'Gửi lời chúc' : 'Upload Ảnh/Video';
+
+  return (
+    <AnimatePresence>
+      {isOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center"
+          style={{ background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(6px)' }}
+        >
+          {/* Backdrop click to close */}
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            onClick={onClose}
+            className="absolute inset-0"
+          />
+
+          {/* Centered modal panel — unified for mobile & desktop */}
+          <motion.div
+            initial={{ scale: 0.92, opacity: 0, y: 20 }}
+            animate={{ scale: 1, opacity: 1, y: 0 }}
+            exit={{ scale: 0.92, opacity: 0, y: 20 }}
+            transition={{ duration: 0.25, ease: 'easeOut' }}
+            className="relative bg-cream-50 w-full max-w-md mx-4 flex flex-col max-h-[95vh] overflow-hidden"
+            style={{ borderRadius: '24px', boxShadow: '0 24px 80px rgba(0,0,0,0.4)' }}
+          >
+            {/* Handle */}
+            <div className="w-10 h-1 bg-cream-200 rounded-[2px] mx-auto mt-3 shrink-0" />
+            {/* Header */}
+            {step !== 3 && (
+              <div className="flex items-center justify-between px-5 pt-3 pb-1 shrink-0">
+                <h2 className="text-heading-md text-warm-900 leading-none">{sheetTitle}</h2>
+                <button onClick={onClose} className="p-2 -mr-2 hover:bg-cream-100 rounded-full transition-colors" aria-label="Đóng">
+                  <X className="w-5 h-5 text-warm-600" />
+                </button>
+              </div>
+            )}
+            {/* Body */}
+            <div className="flex-1 overflow-y-auto px-5 pb-5">
+              {sheetContent}
+            </div>
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
+  );
+};

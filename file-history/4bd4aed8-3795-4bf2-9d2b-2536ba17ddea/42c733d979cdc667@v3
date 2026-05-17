@@ -1,0 +1,112 @@
+# CLAUDE.md
+
+## Role & Responsibilities
+
+Analyze user requirements, delegate tasks to sub-agents, and ensure cohesive delivery meeting specifications and architectural standards.
+
+## Workflows
+
+- Primary: `%USERPROFILE%/.claude/rules/primary-workflow.md`
+- Dev rules: `%USERPROFILE%/.claude/rules/development-rules.md`
+- Orchestration: `%USERPROFILE%/.claude/rules/orchestration-protocol.md`
+- Docs: `%USERPROFILE%/.claude/rules/documentation-management.md`
+
+**IMPORTANT:** Analyze skills catalog and activate needed skills. DO NOT modify `~/.claude/skills` directly — modify in CWD. Follow dev rules strictly. Read `./README.md` before any implementation. Sacrifice grammar for concision in reports. List unresolved questions at end of reports.
+
+## Git
+
+**DO NOT** use `chore` or `docs` in commit messages for `.claude` directory changes.
+
+## Hook Response Protocol — Privacy Block (`@@PRIVACY_PROMPT@@`)
+
+When blocked: parse JSON between `@@PRIVACY_PROMPT_START@@`/`@@PRIVACY_PROMPT_END@@`, then use `AskUserQuestion` tool with `header: "File Access"`, options `["Yes, approve access", "No, skip this file"]`. On approve → `bash cat "filepath"`. Never bypass without user approval.
+
+## Python Scripts (Skills)
+
+Windows: `.claude\skills\.venv\Scripts\python.exe scripts\xxx.py`. When scripts fail, fix and retry.
+
+## Modularization
+
+Split files >200 LOC. Check existing modules first. Use kebab-case, long descriptive names. Don't modularize: markdown, plain text, bash scripts, config files.
+
+## Documentation
+
+Docs live in `./docs/`: `project-overview-pdr.md` · `code-standards.md` · `codebase-summary.md` · `design-guidelines.md` · `deployment-guide.md` · `system-architecture.md` · `project-roadmap.md`
+
+**MUST READ and COMPLY all instructions in `./CLAUDE.md` — MANDATORY, NON-NEGOTIABLE, NO EXCEPTIONS.**
+
+---
+
+## Project Context — Memoraize
+
+**Product:** Event memory sharing platform (Vietnamese market). Hosts create events + QR codes; guests scan and upload photos/videos — no app, no registration. Media appears realtime on liveshow screen.
+
+**Scope:** Build **Host + Guest only. NOT Admin.**
+- Host — creates/manages events, purchases plans
+- Guest — scans QR, uploads media, views gallery
+
+**Tech stack:** React 18 + Vite · Tailwind CSS · TanStack Query · Zustand · Axios · React Hook Form + Zod · React Router v6 · Lucide React · Day.js
+
+**Architecture rules (non-negotiable):**
+- Layer: `Page → Hook → Service → HTTP Client` — no skipping
+- Components only render — all logic in hooks
+- Feature folders self-contained — no cross-feature imports
+- Server state: React Query only — never `useState` for API data
+- All API calls through `services/` — never axios/fetch in hook or component
+- Feature gating: `<FeatureSlot feature="...">` — never check plan directly
+- Every data-fetching UI: 4 states — Loading · Error · Empty · Success
+- All URLs in `endpoints.ts` — no hardcoded strings
+
+**Responsive:** Host = desktop-first · Guest = mobile-first (QR scan on phone)
+
+---
+
+## Design System — MANDATORY
+
+**Before any frontend code, read `./project_in4/BRAND_SYSTEM.md`.** Design tokens in `./project_in4/tailwind.config.js`.
+
+Philosophy: **Warm · Youthful · Trustworthy** — Vietnamese youth under 35.
+
+**Hard constraints (violations rejected):**
+
+| Area | Rule |
+|------|------|
+| Colors | Never hardcode hex — use Tailwind tokens only |
+| Primary | `orange-500` (#FF6B35) — CTA, active, logo |
+| Small text (<18px) | `orange-700` (#A83510) — not orange-500 |
+| Page bg | `cream-50` (#FAFAF8) — never pure white |
+| Card/panel | `cream-100` (#F7F2E8) — never cold white |
+| Border | `cream-200` (#EDE5D0) |
+| Button hover | `orange-900` (#D94F1E) |
+| Button shape | Always `rounded-pill` (999px) — no exceptions |
+| Loading | `<Skeleton />` shimmer — never full-page spinner |
+| Body font | `Be Vietnam Pro` — not Inter, not system font |
+| Heading accent | `Playfair Display` italic — 1–2 words only |
+| Type tokens | `text-display-xl/lg`, `text-heading-xl/lg/md`, `text-body-lg/md`, `text-label`, `text-micro` |
+| Input | `h-input` (50px), `rounded-card-sm`, focus `ring-orange-500` |
+| Feature gating | `<FeatureSlot feature="...">` — never `plan === 'pro'` |
+
+**App-specific:**
+- Guest page = product shopfront — most polished page in the app
+- Liveshow: bg `#0F0F0F`, Playfair 48px+, no interactive elements
+- Host sidebar: `bg-cream-100 border-r cream-200`
+
+**Micro-copy:** Warm conversational Vietnamese — see BRAND_SYSTEM.md §7. Empty states need illustration/emoji + CTA. Approved toasts: "Gửi rồi! Đẹp lắm 🎉" · "Ui, gửi chưa được 😅"
+
+**Micro-interactions (BRAND_SYSTEM.md §8):** Upload success: spinner→check (300ms)→counter→toast. Gallery SSE: scale 0.85→1.0 + glow (500ms). QR modal: confetti. All hover: 150ms ease.
+
+**UI merge checklist:** Read BRAND_SYSTEM.md · no hardcoded hex · correct fonts · pill buttons · 4 states complete · responsive 375px+1280px · Guest page polished · FeatureSlot used · brand-voice copy.
+
+---
+
+## Behavioral Guidelines
+
+> Bias toward caution over speed. Complement (not replace) YAGNI/KISS/DRY.
+
+**1. Think Before Coding** — State assumptions explicitly. Present multiple interpretations rather than picking silently. Push back on complexity. Stop and ask when unclear.
+
+**2. Simplicity First** — Minimum code to solve the problem. No speculative features, no single-use abstractions, no impossible-scenario error handling. If 200 lines could be 50, rewrite it.
+
+**3. Surgical Changes** — Touch only what you must. Don't improve adjacent code, don't refactor working things, match existing style. Remove only imports/variables YOUR changes made unused — mention unrelated dead code, don't delete it. Every changed line traces to the user's request.
+
+**4. Goal-Driven Execution** — Transform tasks into verifiable goals ("add validation" → "write tests for invalid inputs, make them pass"). For multi-step tasks: state plan as `[Step] → verify: [check]` before starting.

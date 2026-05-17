@@ -1,0 +1,153 @@
+export type EventType = 'wedding' | 'birthday' | 'party' | 'conference' | 'corporate' | 'travel' | 'yearbook' | 'other' | 'custom';
+export type PlanType = 'free' | 'event' | 'business';
+export type EventStatus = 'active' | 'closed';
+export type OccasionStatus = 'upcoming' | 'active' | 'past' | 'hidden';
+export type MediaType = 'image' | 'video';
+
+export interface OccasionField {
+  id: string;
+  field_key: string;
+  label: string;
+  field_type: 'text' | 'textarea' | 'select' | 'multi_select' | 'number';
+  options?: string[];
+  is_required: boolean;
+  is_system?: boolean;
+  placeholder?: string;
+  sort_order?: number;
+}
+
+export interface Occasion {
+  id: string;
+  event_id: string;
+  title: string;
+  description?: string;
+  icon: string;
+  sort_order: number;
+  status: OccasionStatus;
+  starts_at: string | null;
+  ends_at: string | null;
+  location: string | null;
+  allow_upload: boolean;
+  allow_anonymous: boolean;
+  media_count: number;
+  fields: OccasionField[];
+}
+
+export interface Event {
+  id: string;
+  title: string;
+  subtitle: string | null;
+  slug: string;
+  event_type: EventType;
+  template_id?: string;
+  cover_image_url: string | null;
+  primary_color: string;
+  status: EventStatus;
+  starts_at: string | null;
+  ends_at: string | null;
+  location: string | null;
+  is_public: boolean;
+  access_password?: string;
+  settings: {
+    allow_guest_view_all: boolean;
+    auto_select_current_occasion: boolean;
+    show_uploader_name: boolean;
+    moderation_enabled: boolean;
+    close_upload_at: string | null;
+    is_anonymous_enabled?: boolean;
+    is_auto_thank_you_enabled?: boolean;
+    thank_you_message?: string;
+    liveshow_speed?: number;
+    show_qr_on_liveshow?: boolean;
+    hide_side_images_on_liveshow?: boolean;
+    is_ticker_enabled?: boolean;
+    ticker_texts?: string[];
+    liveshow_style?: 'bento' | 'polaroid' | 'mosaic' | 'waterfall' | 'split';
+    album_background_url?: string | null;
+    album_backgrounds?: string[];
+    is_locked?: boolean;
+    title_font_family?: string;
+  };
+  is_ended?: boolean;
+  occasions: Occasion[];
+  media_count?: number;
+  storage_used_bytes?: number;
+  qr_short_code?: string;
+  qr_code_url?: string;
+  subscription?: { plan_name: 'free' | 'event' | 'business'; expires_at: string | null };
+}
+
+export interface Media {
+  id: string;
+  occasion_id: string;
+  event_id: string;
+  r2_url: string;
+  thumbnail_url: string | null;
+  mime_type: string;
+  file_size_bytes: number;
+  width?: number;
+  height?: number;
+  duration_seconds?: number;
+  is_anonymous: boolean;
+  display_name: string | null;
+  caption?: string;
+  moderation_status: 'pending' | 'approved' | 'rejected';
+  uploaded_at: string;
+  field_values: any[];
+}
+
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  avatar?: string;
+  plan: 'free' | 'event' | 'business';
+}
+
+export interface EventPermissions {
+  plan_name: 'free' | 'event' | 'business';
+  permissions: {
+    allow_occasions: boolean;
+    allow_anonymous: boolean;
+    allow_custom_fields: boolean;
+    allow_export: boolean;
+    allow_moderation: boolean;
+    allow_branding: boolean;
+    max_occasions: number;
+    occasions_used: number;
+    max_storage_bytes: number;
+    storage_used_bytes: number;
+    storage_used_percent: number;
+  };
+}
+
+export interface EventStats {
+  total_media: number;
+  total_contributors: number;
+  storage_used_bytes: number;
+  storage_used_gb: number;
+  by_occasion: Array<{
+    occasion_id: string; title: string; media_count: number; contributor_count: number;
+  }>;
+  recent_uploads: Array<{
+    uploader_name: string | null; occasion_title: string;
+    uploaded_at: string; media_count: number;
+  }>;
+  upload_timeline?: Array<{ hour: string; count: number }>;
+}
+
+export interface CreateEventPayload {
+  title: string;
+  event_type?: EventType;   // optional — BE dùng default khi user chưa chọn
+  subtitle?: string;        // lời nhắn mời khách (description trong form)
+  status?: EventStatus;     // 'active' | 'closed'
+  template_id?: string;
+  starts_at?: string;
+  ends_at?: string;
+  location?: string;
+  primary_color?: string;
+  cover_image_url?: string;
+  is_public?: boolean;
+  occasions?: Array<{ title: string; description?: string; icon?: string }>;
+  settings?: Partial<Event['settings']>;
+}

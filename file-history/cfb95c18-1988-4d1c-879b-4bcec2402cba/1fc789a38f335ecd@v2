@@ -1,0 +1,54 @@
+# Errors & Fixes Log — Memoraize Frontend
+
+---
+
+## [2026-04-24] Plan Enum Mismatch (Chưa fix)
+
+**Error:** `store/index.ts` dùng `'free'|'pro'|'business'` cho `AuthUser.plan` và `setPlan()`, nhưng `types/index.ts` định nghĩa `User.plan: 'free'|'event'|'business'`. `featureService.ts` cũng dùng `PlanType = 'free'|'pro'|'business'`.
+
+**Affected files:**
+- `src/store/index.ts` — AuthUser interface, setPlan signature
+- `src/services/featureService.ts` — PlanType definition, featureConfigs minPlan
+- `src/components/ui/FeatureSlot.tsx` — reads userPlan from store
+
+**Root cause:** Enum định nghĩa không đồng bộ giữa store và types.
+
+**How to fix:**
+1. Đổi `'pro'` → `'event'` ở `store/index.ts` (AuthUser.plan, setPlan param)
+2. Đổi `'pro'` → `'event'` ở `featureService.ts` (PlanType, minPlan configs)
+3. Đổi featureConfigs: ANONYMOUS_MESSAGING minPlan `'pro'` → `'event'`
+4. Đổi featureConfigs: LIVESHOW_CUSTOM_TICKER minPlan `'pro'` → `'event'`
+5. Đổi featureConfigs: ZIP_DOWNLOAD minPlan `'pro'` → `'event'`
+6. Đổi featureConfigs: UNLIMITED_OCCASIONS minPlan `'pro'` → `'event'`
+
+**Lesson:** Phải có single source of truth cho plan enum — nên dùng từ `types/index.ts`.
+
+---
+
+## [2026-04-24] Auth API vẫn là mock (Known issue)
+
+**Error:** `auth.api.ts` trả về hardcoded mock data (setTimeout Promise) thay vì gọi real endpoint.
+
+**Root cause:** Phase 1 chưa kết nối real backend.
+
+**How to fix:** Phase 2 — replace Promise timeout bằng `apiClient.post('/api/auth/login', credentials)`.
+
+---
+
+## [2026-04-24] useEventStore dùng mockEvents (Known issue)
+
+**Error:** `store/index.ts` — `useEventStore` init từ `mockEvents` import. Server data không được quản lý bởi React Query.
+
+**Root cause:** Phase 1 placeholder trước khi có real API.
+
+**How to fix:** Phase 2 — xóa useEventStore, tạo `useMyEvents` hook dùng React Query.
+
+---
+
+## [2026-04-24] Duplicate components (Known issue)
+
+**Error:** `EventCard` và `LiveSlideshow` tồn tại cả ở `features/events/components/` VÀ `components/event/`.
+
+**Root cause:** Refactor chưa hoàn chỉnh — file cũ chưa xóa.
+
+**How to fix:** Xóa `components/event/LiveSlideshow.tsx` (duplicate), giữ lại `features/events/components/`.

@@ -1,0 +1,1238 @@
+# Memoraize — Backend Specification
+> Stack: Java Spring Boot + PostgreSQL + Redis + Cloudflare R2
+> Kết hợp với Frontend Spec đã có
+
+---
+
+## MỤC LỤC
+
+1. [Tổng quan kiến trúc](#1-tổng-quan-kiến-trúc)
+2. [Tech Stack & Dependencies](#2-tech-stack--dependencies)
+3. [Cấu trúc project](#3-cấu-trúc-project)
+4. [Database Schema](#4-database-schema)
+5. [API Endpoints](#5-api-endpoints)
+6. [Module chi tiết](#6-module-chi-tiết)
+7. [Quota & Plan System](#7-quota--plan-system)
+8. [Upload & Storage](#8-upload--storage)
+9. [Realtime — SSE](#9-realtime--sse)
+10. [Payment](#10-payment)
+11. [Redis — Cache & Queue](#11-redis--cache--queue)
+12. [Security](#12-security)
+13. [Error Handling](#13-error-handling)
+14. [Thứ tự build](#14-thứ-tự-build)
+
+---
+
+## 1. TỔNG QUAN KIẾN TRÚC
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                     FRONTEND                             │
+│         Host App / Guest App / Admin App                 │
+└──────────────────────────┬──────────────────────────────┘
+                           │ HTTPS / REST API + SSE
+┌──────────────────────────▼──────────────────────────────┐
+│               SPRING BOOT APPLICATION                    │
+│                                                          │
+│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐   │
+│  │   Auth   │ │  Event   │ │  Media   │ │ Payment  │   │
+│  │  Module  │ │  Module  │ │  Module  │ │  Module  │   │
+│  └──────────┘ └──────────┘ └──────────┘ └──────────┘   │
+│                                                          │
+│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐   │
+│  │Liveshow  │ │  Admin   │ │  Quota   │ │   SSE    │   │
+│  │  Module  │ │  Module  │ │ Service  │ │ Manager  │   │
+│  └──────────┘ └──────────┘ └──────────┘ └──────────┘   │
+└───────┬──────────────┬──────────────┬────────────────────┘
+        │              │              │
+┌───────▼──┐    ┌──────▼──┐    ┌─────▼──────┐
+│PostgreSQL│    │  Redis  │    │Cloudflare  │
+│          │    │         │    │    R2      │
+│ Primary  │    │ Cache   │    │  Storage   │
+│ Database │    │ Queue   │    │            │
+└──────────┘    └─────────┘    └────────────┘
+```
+
+### Nguyên tắc kiến trúc
+
+**Stateless API** — Mọi request phải tự chứa đủ thông tin xác thực. Không lưu session trên server. JWT cho Host/Admin, session_id trong header cho Guest.
+
+**Async cho side effects** — Email, thumbnail generation, analytics không chạy trong request-response cycle. Đẩy vào Redis queue và xử lý background.
+
+**Backend là nguồn sự thật cuối cùng** — Frontend check quota để UX tốt hơn, nhưng backend luôn check lại trước khi thực hiện bất kỳ action nào.
+
+**Atomic operations cho quota** — Mọi thao tác thay đổi quota phải dùng database transaction hoặc Redis atomic operations để tránh race condition.
+
+---
+
+## 2. TECH STACK & DEPENDENCIES
+
+```xml
+<!-- Core -->
+spring-boot-starter-web
+spring-boot-starter-data-jpa
+spring-boot-starter-security
+spring-boot-starter-validation
+
+<!-- Database -->
+postgresql (driver)
+flyway-core                  ← Database migration
+
+<!-- Redis -->
+spring-boot-starter-data-redis
+spring-boot-starter-cache
+
+<!-- Storage -->
+aws-java-sdk-s3              ← Tương thích với Cloudflare R2 (S3-compatible)
+
+<!-- Auth -->
+jjwt-api                     ← JWT
+jjwt-impl
+jjwt-jackson
+
+<!-- Utils -->
+lombok
+mapstruct                    ← DTO mapping
+springdoc-openapi-ui         ← Swagger docs
+
+<!-- Testing -->
+spring-boot-starter-test
+testcontainers-postgresql    ← Test với DB thật
+```
+
+### Environment Variables
+
+```
+# Database
+DB_URL=jdbc:postgresql://localhost:5432/memoraize
+DB_USERNAME=
+DB_PASSWORD=
+
+# Redis
+REDIS_HOST=localhost
+REDIS_PORT=6379
+REDIS_PASSWORD=
+
+# JWT
+JWT_SECRET=
+JWT_EXPIRATION_MS=900000        # 15 phút
+JWT_REFRESH_EXPIRATION_MS=2592000000  # 30 ngày
+
+# Cloudflare R2
+R2_ACCOUNT_ID=
+R2_ACCESS_KEY_ID=
+R2_SECRET_ACCESS_KEY=
+R2_BUCKET_NAME=
+R2_PUBLIC_URL=
+
+# Payment
+MOMO_PARTNER_CODE=
+MOMO_ACCESS_KEY=
+MOMO_SECRET_KEY=
+MOMO_API_URL=
+VNPAY_TMN_CODE=
+VNPAY_HASH_SECRET=
+
+# App
+APP_URL=https://memoraize.vn
+API_URL=https://api.memoraize.vn
+```
+
+---
+
+## 3. CẤU TRÚC PROJECT
+
+```
+src/main/java/vn/memoraize/
+│
+├── config/
+│   ├── SecurityConfig.java          ← JWT filter, CORS, route permissions
+│   ├── RedisConfig.java             ← Cache manager, serializer
+│   ├── R2Config.java                ← S3 client cho Cloudflare R2
+│   ├── AsyncConfig.java             ← Thread pool cho async tasks
+│   └── OpenApiConfig.java           ← Swagger config
+│
+├── modules/
+│   ├── auth/
+│   │   ├── AuthController.java
+│   │   ├── AuthService.java
+│   │   ├── JwtService.java
+│   │   ├── RefreshTokenService.java
+│   │   └── dto/
+│   │       ├── LoginRequest.java
+│   │       ├── RegisterRequest.java
+│   │       └── AuthResponse.java
+│   │
+│   ├── user/
+│   │   ├── UserController.java
+│   │   ├── UserService.java
+│   │   ├── UserRepository.java
+│   │   ├── User.java                ← Entity
+│   │   └── dto/
+│   │
+│   ├── event/
+│   │   ├── EventController.java
+│   │   ├── EventService.java
+│   │   ├── EventRepository.java
+│   │   ├── Event.java               ← Entity
+│   │   ├── occasion/
+│   │   │   ├── OccasionController.java
+│   │   │   ├── OccasionService.java
+│   │   │   ├── OccasionRepository.java
+│   │   │   └── Occasion.java
+│   │   └── dto/
+│   │       ├── CreateEventRequest.java
+│   │       ├── UpdateEventRequest.java
+│   │       └── EventResponse.java
+│   │
+│   ├── media/
+│   │   ├── MediaController.java
+│   │   ├── MediaService.java
+│   │   ├── MediaRepository.java
+│   │   ├── Media.java               ← Entity
+│   │   ├── thumbnail/
+│   │   │   └── ThumbnailService.java← Async thumbnail generation
+│   │   └── dto/
+│   │       ├── PresignRequest.java
+│   │       ├── PresignResponse.java
+│   │       ├── ConfirmUploadRequest.java
+│   │       └── MediaResponse.java
+│   │
+│   ├── liveshow/
+│   │   ├── LiveshowController.java
+│   │   ├── LiveshowService.java
+│   │   └── SseEmitterManager.java   ← Quản lý SSE connections
+│   │
+│   ├── payment/
+│   │   ├── PaymentController.java
+│   │   ├── PaymentService.java
+│   │   ├── SubscriptionService.java
+│   │   ├── Payment.java             ← Entity
+│   │   ├── Subscription.java        ← Entity
+│   │   └── gateway/
+│   │       ├── MoMoGateway.java
+│   │       └── VNPayGateway.java
+│   │
+│   └── admin/
+│       ├── AdminController.java
+│       └── AdminService.java
+│
+├── shared/
+│   ├── quota/
+│   │   ├── PlanConfig.java          ← Định nghĩa plan, quota constants
+│   │   └── QuotaService.java        ← Kiểm tra quota — atomic
+│   │
+│   ├── storage/
+│   │   └── R2StorageService.java    ← Presigned URL, delete, list
+│   │
+│   ├── exception/
+│   │   ├── GlobalExceptionHandler.java
+│   │   ├── MediaQuotaExceededException.java
+│   │   ├── EventQuotaExceededException.java
+│   │   ├── ResourceNotFoundException.java
+│   │   └── UnauthorizedException.java
+│   │
+│   ├── security/
+│   │   ├── JwtAuthFilter.java
+│   │   ├── GuestSessionFilter.java  ← Xử lý X-Session-ID header
+│   │   └── CurrentUser.java         ← Custom annotation
+│   │
+│   └── response/
+│       └── ApiResponse.java         ← Wrapper response chung
+│
+└── MemoraizeApplication.java
+```
+
+---
+
+## 4. DATABASE SCHEMA
+
+### 4.1 Users
+
+```sql
+CREATE TABLE users (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    email         VARCHAR(255) UNIQUE NOT NULL,
+    password_hash VARCHAR(255),
+    full_name     VARCHAR(255),
+    avatar_url    TEXT,
+    provider      VARCHAR(50) DEFAULT 'local',  -- local | google | facebook | zalo
+    provider_id   VARCHAR(255),
+    plan          VARCHAR(20) DEFAULT 'free',    -- free | event | pro
+    plan_expires_at TIMESTAMPTZ,
+    is_active     BOOLEAN DEFAULT TRUE,
+    created_at    TIMESTAMPTZ DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE refresh_tokens (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash  VARCHAR(255) NOT NULL,
+    expires_at  TIMESTAMPTZ NOT NULL,
+    created_at  TIMESTAMPTZ DEFAULT NOW()
+);
+```
+
+### 4.2 Events
+
+```sql
+CREATE TABLE events (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    host_user_id    UUID NOT NULL REFERENCES users(id),
+    title           VARCHAR(255) NOT NULL,
+    slug            VARCHAR(100) UNIQUE NOT NULL,
+    event_type      VARCHAR(50) DEFAULT 'general',
+    -- general | wedding | conference | birthday | yearbook
+    description     TEXT,
+    location        VARCHAR(500),
+    cover_image_url TEXT,
+    primary_color   VARCHAR(7) DEFAULT '#4B1528',
+    status          VARCHAR(20) DEFAULT 'draft',
+    -- draft | active | closed | archived
+    is_private      BOOLEAN DEFAULT FALSE,
+    password_hash   VARCHAR(255),
+    starts_at       TIMESTAMPTZ,
+    ends_at         TIMESTAMPTZ,
+    settings        JSONB DEFAULT '{}',
+    media_count     INTEGER DEFAULT 0,       -- denormalized, cập nhật atomic
+    text_count      INTEGER DEFAULT 0,
+    created_at      TIMESTAMPTZ DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ DEFAULT NOW(),
+    deleted_at      TIMESTAMPTZ
+);
+
+-- settings JSONB structure:
+-- {
+--   "show_uploader_name": true,
+--   "allow_anonymous": false,
+--   "moderation_enabled": false,
+--   "welcome_screen_enabled": false,
+--   "welcome_screen_title": "",
+--   "collect_guest_name": true,
+--   "collect_guest_email": false,
+--   "thank_you_card_enabled": false,
+--   "thank_you_card_message": ""
+-- }
+
+CREATE TABLE occasions (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_id     UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    title        VARCHAR(255) NOT NULL,
+    description  TEXT,
+    starts_at    TIMESTAMPTZ,
+    ends_at      TIMESTAMPTZ,
+    sort_order   INTEGER DEFAULT 0,
+    is_active    BOOLEAN DEFAULT TRUE,
+    created_at   TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE qr_codes (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_id    UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    short_code  VARCHAR(20) UNIQUE NOT NULL,
+    scan_count  INTEGER DEFAULT 0,
+    is_active   BOOLEAN DEFAULT TRUE,
+    created_at  TIMESTAMPTZ DEFAULT NOW()
+);
+```
+
+### 4.3 Media
+
+```sql
+CREATE TABLE media (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_id            UUID NOT NULL REFERENCES events(id),
+    occasion_id         UUID REFERENCES occasions(id),
+    media_type          VARCHAR(20) NOT NULL,  -- image | video | text
+    r2_key              TEXT,                  -- null nếu là text
+    r2_bucket           VARCHAR(100),
+    file_size_bytes     BIGINT,
+    mime_type           VARCHAR(100),
+    width               INTEGER,
+    height              INTEGER,
+    duration_seconds    INTEGER,               -- cho video
+    thumbnail_r2_key    TEXT,
+    text_content        TEXT,                  -- cho text post
+    status              VARCHAR(20) DEFAULT 'active',
+    -- active | deleted | moderation_pending | moderation_rejected
+    is_anonymous        BOOLEAN DEFAULT FALSE,
+    display_name        VARCHAR(255),          -- tên người gửi
+    session_id          VARCHAR(100),          -- guest session
+    uploader_user_id    UUID REFERENCES users(id),
+    moderation_status   VARCHAR(20) DEFAULT 'approved',
+    -- approved | pending | rejected
+    uploaded_at         TIMESTAMPTZ DEFAULT NOW(),
+    deleted_at          TIMESTAMPTZ
+);
+
+-- Custom fields do host định nghĩa
+CREATE TABLE field_definitions (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_id    UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    field_key   VARCHAR(100) NOT NULL,
+    label       VARCHAR(255) NOT NULL,
+    field_type  VARCHAR(50) NOT NULL,  -- text | select | checkbox
+    options     JSONB,                 -- cho select type
+    is_required BOOLEAN DEFAULT FALSE,
+    sort_order  INTEGER DEFAULT 0,
+    created_at  TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Giá trị field khi guest submit
+CREATE TABLE field_values (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    media_id     UUID NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    field_id     UUID NOT NULL REFERENCES field_definitions(id),
+    value        TEXT,
+    created_at   TIMESTAMPTZ DEFAULT NOW()
+);
+```
+
+### 4.4 Payment & Subscription
+
+```sql
+CREATE TABLE subscriptions (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id         UUID NOT NULL REFERENCES users(id),
+    plan            VARCHAR(20) NOT NULL,  -- event | pro
+    billing_type    VARCHAR(20) NOT NULL,  -- one_time | monthly
+    event_id        UUID REFERENCES events(id),  -- null nếu pro monthly
+    status          VARCHAR(20) DEFAULT 'active',
+    -- active | expired | cancelled
+    started_at      TIMESTAMPTZ DEFAULT NOW(),
+    expires_at      TIMESTAMPTZ,
+    payment_id      UUID,
+    created_at      TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE payments (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id          UUID NOT NULL REFERENCES users(id),
+    subscription_id  UUID REFERENCES subscriptions(id),
+    amount_vnd       INTEGER NOT NULL,
+    method           VARCHAR(20) NOT NULL,  -- momo | vnpay
+    status           VARCHAR(20) DEFAULT 'pending',
+    -- pending | succeeded | failed | refunded
+    gateway_order_id VARCHAR(255),
+    gateway_response JSONB,
+    coupon_id        UUID,
+    discount_amount  INTEGER DEFAULT 0,
+    created_at       TIMESTAMPTZ DEFAULT NOW(),
+    updated_at       TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE coupons (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    code             VARCHAR(50) UNIQUE NOT NULL,
+    discount_type    VARCHAR(20) NOT NULL,  -- percent | fixed
+    discount_value   INTEGER NOT NULL,
+    min_order_amount INTEGER DEFAULT 0,
+    max_uses         INTEGER,               -- null = không giới hạn
+    used_count       INTEGER DEFAULT 0,
+    applicable_plan  VARCHAR(20),           -- null = áp dụng cho tất cả
+    expires_at       TIMESTAMPTZ,
+    is_active        BOOLEAN DEFAULT TRUE,
+    created_at       TIMESTAMPTZ DEFAULT NOW()
+);
+```
+
+### 4.5 Indexes
+
+```sql
+-- Events
+CREATE INDEX idx_events_host_user_id ON events(host_user_id);
+CREATE INDEX idx_events_slug ON events(slug);
+CREATE INDEX idx_events_status ON events(status) WHERE deleted_at IS NULL;
+
+-- Media
+CREATE INDEX idx_media_event_id ON media(event_id);
+CREATE INDEX idx_media_occasion_id ON media(occasion_id);
+CREATE INDEX idx_media_status ON media(status);
+CREATE INDEX idx_media_uploaded_at ON media(uploaded_at DESC);
+CREATE INDEX idx_media_event_type ON media(event_id, media_type);
+
+-- QR
+CREATE UNIQUE INDEX idx_qr_short_code ON qr_codes(short_code);
+
+-- Payment
+CREATE INDEX idx_payments_user_id ON payments(user_id);
+CREATE INDEX idx_payments_gateway_order ON payments(gateway_order_id);
+CREATE INDEX idx_subscriptions_user_id ON subscriptions(user_id);
+```
+
+### 4.6 Flyway Migration
+
+```
+src/main/resources/db/migration/
+├── V1__create_users.sql
+├── V2__create_events_occasions.sql
+├── V3__create_media.sql
+├── V4__create_payment_subscription.sql
+├── V5__create_coupons.sql
+└── V6__create_indexes.sql
+```
+
+---
+
+## 5. API ENDPOINTS
+
+### Base URL: `/api/v1`
+
+### Response format chuẩn
+
+```json
+// Success
+{
+  "success": true,
+  "data": { },
+  "message": null
+}
+
+// Error
+{
+  "success": false,
+  "error": "ERROR_CODE",
+  "message": "Mô tả lỗi thân thiện",
+  "details": { }
+}
+```
+
+### 5.1 Auth
+
+```
+POST /auth/register          Đăng ký
+POST /auth/login             Đăng nhập
+POST /auth/refresh           Refresh access token
+POST /auth/logout            Logout (revoke refresh token)
+POST /auth/oauth/{provider}  OAuth: google | facebook | zalo
+```
+
+### 5.2 Events
+
+```
+GET    /events                    Danh sách event của host [AUTH]
+POST   /events                    Tạo event mới [AUTH]
+GET    /events/:id                Chi tiết event [PUBLIC nếu không private]
+PATCH  /events/:id                Cập nhật event [AUTH + owner]
+DELETE /events/:id                Xoá event (soft) [AUTH + owner]
+GET    /events/:id/quota          Quota của event [PUBLIC]
+GET    /e/:shortCode              Resolve QR short code [PUBLIC]
+```
+
+### 5.3 Occasions
+
+```
+GET    /events/:id/occasions      Danh sách occasions [PUBLIC]
+POST   /events/:id/occasions      Tạo occasion [AUTH + owner]
+PATCH  /occasions/:id             Cập nhật occasion [AUTH + owner]
+DELETE /occasions/:id             Xoá occasion [AUTH + owner]
+PATCH  /events/:id/occasions/reorder  Sắp xếp lại [AUTH + owner]
+```
+
+### 5.4 Media
+
+```
+POST   /events/:id/media/presign     Xin presigned URL upload [PUBLIC + session]
+POST   /events/:id/media/confirm     Confirm upload xong [PUBLIC + session]
+GET    /events/:id/media             Danh sách media [PUBLIC]
+GET    /occasions/:id/media          Media theo occasion [PUBLIC]
+DELETE /media/:id                    Xoá media [AUTH + owner]
+PATCH  /media/:id/moderate           Duyệt/từ chối [AUTH + owner]
+```
+
+### 5.5 Liveshow
+
+```
+GET    /events/:id/stream            SSE stream [PUBLIC]
+GET    /events/:id/liveshow          Liveshow data + media [PUBLIC]
+```
+
+### 5.6 Payment
+
+```
+POST   /payments/create              Tạo payment intent [AUTH]
+POST   /webhooks/momo                Webhook từ MoMo [PUBLIC + verify]
+POST   /webhooks/vnpay               Webhook từ VNPay [PUBLIC + verify]
+GET    /payments/history             Lịch sử thanh toán [AUTH]
+POST   /coupons/validate             Kiểm tra coupon [AUTH]
+```
+
+### 5.7 Admin
+
+```
+GET    /admin/users                  Danh sách users [ADMIN]
+PATCH  /admin/users/:id              Cập nhật user [ADMIN]
+GET    /admin/events                 Tất cả events [ADMIN]
+GET    /admin/analytics              Thống kê [ADMIN]
+GET    /admin/coupons                Danh sách coupons [ADMIN]
+POST   /admin/coupons                Tạo coupon [ADMIN]
+PATCH  /admin/coupons/:id            Cập nhật coupon [ADMIN]
+DELETE /admin/coupons/:id            Xoá coupon [ADMIN]
+```
+
+---
+
+## 6. MODULE CHI TIẾT
+
+### 6.1 Auth Module
+
+**JWT Strategy:**
+- Access token: 15 phút
+- Refresh token: 30 ngày, lưu hash trong DB
+- Rotate refresh token mỗi lần dùng
+
+**Guest Session:**
+- Guest không có JWT
+- Gửi `X-Session-ID: {uuid}` trong header
+- `GuestSessionFilter` đọc header và set vào SecurityContext
+- Session ID lưu cùng media khi upload
+
+**Security config:**
+```
+Public routes (không cần auth):
+  GET  /e/:shortCode
+  GET  /events/:id         (nếu event không private)
+  GET  /events/:id/media
+  GET  /events/:id/quota
+  GET  /events/:id/stream  (SSE)
+  GET  /events/:id/liveshow
+  POST /events/:id/media/presign
+  POST /events/:id/media/confirm
+  POST /webhooks/**
+
+Auth required:
+  Tất cả các route còn lại
+
+Admin only:
+  /admin/**
+```
+
+### 6.2 Event Module
+
+**Tạo event — tự động thêm defaults:**
+
+Khi host tạo event chỉ gửi 4 trường, backend tự fill defaults:
+
+```java
+// EventService.java
+public EventResponse createEvent(CreateEventRequest request, UUID hostId) {
+    // Validate quota trước
+    quotaService.checkEventQuota(hostId);
+
+    Event event = Event.builder()
+        .hostUserId(hostId)
+        .title(request.getTitle())
+        .eventType(request.getEventType())
+        .startsAt(request.getStartsAt())
+        .coverImageUrl(request.getCoverImageUrl())
+        // Defaults
+        .primaryColor(getDefaultColor(request.getEventType()))
+        .status(EventStatus.DRAFT)
+        .settings(getDefaultSettings())
+        .slug(generateUniqueSlug(request.getTitle()))
+        .build();
+
+    event = eventRepository.save(event);
+
+    // Tạo QR code
+    createQrCode(event.getId());
+
+    return EventResponse.from(event);
+}
+```
+
+**Slug generation:**
+```
+"Đám cưới Minh và Hà" → "dam-cuoi-minh-va-ha-x7k2m"
+Slugify tiếng Việt + random suffix 5 ký tự để đảm bảo unique
+```
+
+**Private event:**
+- `is_private = true` + `password_hash` được set
+- Khi GET /events/:id mà event là private → check header `X-Event-Password`
+- Hash password rồi so sánh, không expose password gốc
+
+### 6.3 Media Module
+
+**Presign flow:**
+```
+POST /events/:id/media/presign
+Body: { media_type, mime_type, file_size_bytes, file_name }
+
+1. Validate: media_type phải là image/video (không presign cho text)
+2. Check quota (atomic)
+3. Generate R2 key: events/{eventId}/{uuid}.{ext}
+4. Tạo presigned PUT URL với R2 (expire 15 phút)
+5. Lưu media record với status = 'pending_upload'
+6. Return: { media_id, presigned_url }
+```
+
+**Confirm flow:**
+```
+POST /events/:id/media/confirm
+Body: { media_id, display_name, is_anonymous, field_values[], session_id }
+
+1. Tìm media record theo media_id
+2. Verify file thực sự tồn tại trên R2 (HEAD request)
+3. Cập nhật status = 'active'
+4. Lưu field_values
+5. Atomic increment events.media_count
+6. Async: generate thumbnail
+7. Async: push SSE event tới liveshow
+8. Return: media object
+```
+
+**Text post:**
+```
+POST /events/:id/media/confirm
+Body: { media_type: "text", text_content: "...", display_name, session_id }
+
+Không cần presign. Text lưu thẳng vào DB.
+Không tính vào media_count quota.
+```
+
+---
+
+## 7. QUOTA & PLAN SYSTEM
+
+### 7.1 Plan Config (hardcode, layer trung gian)
+
+```java
+// shared/quota/PlanConfig.java
+
+@Component
+public class PlanConfig {
+
+    // -1 = không giới hạn
+    private static final Map<String, PlanLimits> PLANS = Map.of(
+        "free", new PlanLimits(3, 100, -1),
+        // maxEvents, maxMediaPerEvent, maxTextPerEvent
+        "event", new PlanLimits(-1, 2000, -1),
+        "pro",   new PlanLimits(-1, -1, -1)
+    );
+
+    public PlanLimits getLimitsForUser(UUID userId) {
+        User user = userRepository.findById(userId).orElseThrow();
+        return PLANS.get(user.getPlan());
+        // Tương lai: đọc từ DB thay vì PLANS map
+    }
+}
+```
+
+### 7.2 Quota Service — Atomic
+
+```java
+// shared/quota/QuotaService.java
+
+@Service
+public class QuotaService {
+
+    // Check và increment trong một transaction
+    @Transactional
+    public void checkAndIncrementMediaQuota(UUID eventId) {
+        // Lock row để tránh race condition
+        Event event = eventRepository.findByIdForUpdate(eventId);
+        // SELECT ... FOR UPDATE
+
+        PlanLimits limits = planConfig.getLimitsForUser(event.getHostUserId());
+        int maxMedia = limits.getMaxMediaPerEvent();
+
+        if (maxMedia != -1 && event.getMediaCount() >= maxMedia) {
+            throw new MediaQuotaExceededException(
+                event.getMediaCount(),
+                maxMedia,
+                true // text_still_allowed
+            );
+        }
+
+        // Increment ngay trong transaction này
+        eventRepository.incrementMediaCount(eventId);
+    }
+
+    public void checkEventQuota(UUID userId) {
+        PlanLimits limits = planConfig.getLimitsForUser(userId);
+        int maxEvents = limits.getMaxEvents();
+
+        if (maxEvents == -1) return; // unlimited
+
+        long currentEvents = eventRepository.countActiveByHostId(userId);
+        if (currentEvents >= maxEvents) {
+            throw new EventQuotaExceededException(
+                (int) currentEvents,
+                maxEvents
+            );
+        }
+    }
+
+    public QuotaInfo getQuotaInfo(UUID eventId) {
+        Event event = eventRepository.findById(eventId).orElseThrow();
+        PlanLimits limits = planConfig.getLimitsForUser(event.getHostUserId());
+
+        return QuotaInfo.builder()
+            .mediaUsed(event.getMediaCount())
+            .mediaMax(limits.getMaxMediaPerEvent())
+            .mediaRemaining(calculateRemaining(
+                event.getMediaCount(),
+                limits.getMaxMediaPerEvent()
+            ))
+            .mediaQuotaReached(isQuotaReached(
+                event.getMediaCount(),
+                limits.getMaxMediaPerEvent()
+            ))
+            .textAllowed(true)
+            .plan(event.getHostUser().getPlan())
+            .build();
+    }
+}
+```
+
+---
+
+## 8. UPLOAD & STORAGE
+
+### 8.1 Cloudflare R2 Config
+
+R2 tương thích hoàn toàn với AWS S3 SDK — chỉ cần đổi endpoint.
+
+```java
+// config/R2Config.java
+
+@Configuration
+public class R2Config {
+
+    @Bean
+    public AmazonS3 r2Client() {
+        return AmazonS3ClientBuilder.standard()
+            .withEndpointConfiguration(
+                new AwsClientBuilder.EndpointConfiguration(
+                    "https://{ACCOUNT_ID}.r2.cloudflarestorage.com",
+                    "auto"
+                )
+            )
+            .withCredentials(new AWSStaticCredentialsProvider(
+                new BasicAWSCredentials(accessKeyId, secretAccessKey)
+            ))
+            .build();
+    }
+}
+```
+
+### 8.2 R2 Storage Service
+
+```java
+// shared/storage/R2StorageService.java
+
+@Service
+public class R2StorageService {
+
+    // Tạo presigned URL cho client upload trực tiếp
+    public String generatePresignedPutUrl(String key, String contentType, long fileSizeBytes) {
+        GeneratePresignedUrlRequest request = new GeneratePresignedUrlRequest(bucket, key)
+            .withMethod(HttpMethod.PUT)
+            .withExpiration(Date.from(Instant.now().plusSeconds(900))) // 15 phút
+            .withContentType(contentType);
+
+        return s3Client.generatePresignedUrl(request).toString();
+    }
+
+    // Verify file tồn tại sau khi client upload
+    public boolean objectExists(String key) {
+        try {
+            s3Client.getObjectMetadata(bucket, key);
+            return true;
+        } catch (AmazonS3Exception e) {
+            return false;
+        }
+    }
+
+    // Xoá file
+    public void deleteObject(String key) {
+        s3Client.deleteObject(bucket, key);
+    }
+
+    // Key naming convention
+    public String buildMediaKey(UUID eventId, UUID mediaId, String extension) {
+        return String.format("events/%s/media/%s.%s", eventId, mediaId, extension);
+    }
+
+    public String buildThumbnailKey(UUID eventId, UUID mediaId) {
+        return String.format("events/%s/thumbnails/%s.jpg", eventId, mediaId);
+    }
+}
+```
+
+### 8.3 Thumbnail Generation (Async)
+
+```java
+// modules/media/thumbnail/ThumbnailService.java
+
+@Service
+@Async("thumbnailExecutor")
+public class ThumbnailService {
+
+    public CompletableFuture<Void> generateThumbnail(UUID mediaId) {
+        Media media = mediaRepository.findById(mediaId).orElseThrow();
+
+        // Download từ R2, resize, upload lại
+        byte[] originalBytes = downloadFromR2(media.getR2Key());
+        byte[] thumbnailBytes = resizeImage(originalBytes, 400, 400);
+
+        String thumbnailKey = r2StorageService.buildThumbnailKey(
+            media.getEventId(), mediaId
+        );
+        uploadToR2(thumbnailKey, thumbnailBytes, "image/jpeg");
+
+        media.setThumbnailR2Key(thumbnailKey);
+        mediaRepository.save(media);
+
+        return CompletableFuture.completedFuture(null);
+    }
+}
+```
+
+---
+
+## 9. REALTIME — SSE
+
+### 9.1 SSE Emitter Manager
+
+```java
+// modules/liveshow/SseEmitterManager.java
+
+@Component
+public class SseEmitterManager {
+
+    // Map từ eventId → danh sách SSE connections đang mở
+    private final Map<UUID, List<SseEmitter>> emitters = new ConcurrentHashMap<>();
+
+    public SseEmitter subscribe(UUID eventId) {
+        SseEmitter emitter = new SseEmitter(Long.MAX_VALUE); // không timeout
+
+        emitters.computeIfAbsent(eventId, k -> new CopyOnWriteArrayList<>())
+                .add(emitter);
+
+        // Cleanup khi connection đóng
+        emitter.onCompletion(() -> removeEmitter(eventId, emitter));
+        emitter.onTimeout(() -> removeEmitter(eventId, emitter));
+        emitter.onError(e -> removeEmitter(eventId, emitter));
+
+        return emitter;
+    }
+
+    // Gọi sau khi media được confirm upload
+    public void pushMediaAdded(UUID eventId, MediaResponse media) {
+        broadcast(eventId, "media.added", media);
+    }
+
+    // Gọi sau khi moderator approve
+    public void pushMediaApproved(UUID eventId, MediaResponse media) {
+        broadcast(eventId, "media.approved", media);
+    }
+
+    private void broadcast(UUID eventId, String eventName, Object data) {
+        List<SseEmitter> eventEmitters = emitters.get(eventId);
+        if (eventEmitters == null || eventEmitters.isEmpty()) return;
+
+        SseEmitter.SseEventBuilder event = SseEmitter.event()
+            .name(eventName)
+            .data(data);
+
+        eventEmitters.removeIf(emitter -> {
+            try {
+                emitter.send(event);
+                return false;
+            } catch (Exception e) {
+                return true; // remove emitter bị lỗi
+            }
+        });
+    }
+}
+```
+
+### 9.2 Liveshow Controller
+
+```java
+// modules/liveshow/LiveshowController.java
+
+@RestController
+@RequestMapping("/api/v1")
+public class LiveshowController {
+
+    @GetMapping("/events/{eventId}/stream")
+    public SseEmitter stream(@PathVariable UUID eventId) {
+        // Không cần auth — public endpoint
+        return sseEmitterManager.subscribe(eventId);
+    }
+
+    @GetMapping("/events/{eventId}/liveshow")
+    public ApiResponse<LiveshowResponse> getLiveshowData(@PathVariable UUID eventId) {
+        return ApiResponse.ok(liveshowService.getLiveshowData(eventId));
+    }
+}
+```
+
+---
+
+## 10. PAYMENT
+
+### 10.1 MoMo Integration
+
+```java
+// modules/payment/gateway/MoMoGateway.java
+
+@Service
+public class MoMoGateway {
+
+    public MoMoPaymentResponse createPayment(CreatePaymentRequest request) {
+        // Build request body theo MoMo spec
+        // Generate HMAC-SHA256 signature
+        // POST to MoMo API
+        // Return payUrl để redirect frontend
+    }
+
+    public boolean verifyWebhook(MoMoWebhookPayload payload) {
+        // Verify HMAC signature từ MoMo
+        // Return true nếu hợp lệ
+    }
+}
+```
+
+### 10.2 Payment Service — Idempotent Webhook
+
+```java
+// modules/payment/PaymentService.java
+
+@Service
+public class PaymentService {
+
+    @Transactional
+    public void handleMoMoWebhook(MoMoWebhookPayload payload) {
+        // 1. Verify signature
+        if (!momoGateway.verifyWebhook(payload)) {
+            throw new UnauthorizedException("Invalid webhook signature");
+        }
+
+        // 2. Tìm payment
+        Payment payment = paymentRepository
+            .findByGatewayOrderId(payload.getOrderId())
+            .orElseThrow();
+
+        // 3. Idempotent check — không xử lý 2 lần
+        if (payment.getStatus() == PaymentStatus.SUCCEEDED) {
+            return; // đã xử lý rồi, bỏ qua
+        }
+
+        // 4. Xử lý theo kết quả
+        if (payload.getResultCode() == 0) { // 0 = success
+            payment.setStatus(PaymentStatus.SUCCEEDED);
+            paymentRepository.save(payment);
+
+            // Kích hoạt subscription
+            subscriptionService.activate(payment);
+        } else {
+            payment.setStatus(PaymentStatus.FAILED);
+            paymentRepository.save(payment);
+        }
+    }
+}
+```
+
+---
+
+## 11. REDIS — CACHE & QUEUE
+
+### 11.1 Cache Strategy
+
+```java
+// Quota info — cache 30 giây
+// Key: quota:{eventId}
+@Cacheable(value = "quota", key = "#eventId")
+public QuotaInfo getQuotaInfo(UUID eventId) { ... }
+
+// Sau khi upload thành công — invalidate cache
+@CacheEvict(value = "quota", key = "#eventId")
+public void invalidateQuotaCache(UUID eventId) { ... }
+
+// Event public data — cache 60 giây
+// Key: event:{eventId}
+@Cacheable(value = "event", key = "#eventId")
+public EventResponse getEventPublic(UUID eventId) { ... }
+
+// QR short code resolution — cache 5 phút
+// Key: qr:{shortCode}
+@Cacheable(value = "qr", key = "#shortCode")
+public UUID resolveShortCode(String shortCode) { ... }
+```
+
+### 11.2 Redis cho Async Jobs
+
+```java
+// Dùng Redis List làm simple queue
+// Key: queue:thumbnails
+
+// Push job
+redisTemplate.opsForList().leftPush("queue:thumbnails", mediaId.toString());
+
+// Worker poll
+@Scheduled(fixedDelay = 1000)
+public void processThumbnailQueue() {
+    String mediaId = redisTemplate.opsForList().rightPop("queue:thumbnails");
+    if (mediaId != null) {
+        thumbnailService.generateThumbnail(UUID.fromString(mediaId));
+    }
+}
+```
+
+---
+
+## 12. SECURITY
+
+### 12.1 Các điểm cần chú ý
+
+**Private event password:**
+Không lưu password plaintext. Hash bằng BCrypt rồi lưu. Client gửi `X-Event-Password` header, server hash rồi so sánh.
+
+**Presigned URL:**
+Chỉ validate khi confirm — không validate content của file (để đơn giản). Nếu cần validate sẽ thêm sau.
+
+**Guest session:**
+Session ID là random UUID, không có quyền admin hay host. Chỉ dùng để track ai upload ảnh gì.
+
+**Webhook:**
+Luôn verify HMAC signature từ MoMo/VNPay trước khi xử lý.
+
+**Rate limiting:**
+```
+POST /auth/login:                 5 requests/phút per IP
+POST /events/:id/media/presign:   20 requests/phút per session
+GET  /events/:id/stream:          Không limit (SSE long-lived)
+```
+
+### 12.2 CORS Config
+
+```java
+@Configuration
+public class CorsConfig {
+    // Chỉ cho phép từ domain của app
+    // origins: ["https://memoraize.vn", "http://localhost:3000"]
+}
+```
+
+---
+
+## 13. ERROR HANDLING
+
+### 13.1 Error Codes
+
+```
+AUTH_INVALID_CREDENTIALS     Email/password sai
+AUTH_TOKEN_EXPIRED           JWT hết hạn
+AUTH_UNAUTHORIZED            Không có quyền
+
+EVENT_NOT_FOUND              Event không tồn tại
+EVENT_WRONG_PASSWORD         Sai mật khẩu event private
+EVENT_QUOTA_EXCEEDED         Đã đạt giới hạn số event
+EVENT_CLOSED                 Event đã đóng, không nhận upload
+
+MEDIA_QUOTA_EXCEEDED         Đã đạt giới hạn số ảnh/video
+MEDIA_NOT_FOUND              Media không tồn tại
+MEDIA_UPLOAD_NOT_VERIFIED    File không tồn tại trên R2
+
+PAYMENT_GATEWAY_ERROR        Lỗi từ cổng thanh toán
+COUPON_NOT_FOUND             Mã giảm giá không tồn tại
+COUPON_EXPIRED               Mã giảm giá đã hết hạn
+COUPON_MAX_USES_REACHED      Mã đã đạt giới hạn sử dụng
+
+VALIDATION_ERROR             Request data không hợp lệ
+INTERNAL_ERROR               Lỗi server không xác định
+```
+
+### 13.2 Global Exception Handler
+
+```java
+@RestControllerAdvice
+public class GlobalExceptionHandler {
+
+    @ExceptionHandler(MediaQuotaExceededException.class)
+    public ResponseEntity<ApiResponse<?>> handleMediaQuota(MediaQuotaExceededException e) {
+        return ResponseEntity.status(403).body(
+            ApiResponse.error("MEDIA_QUOTA_EXCEEDED", e.getMessage(), Map.of(
+                "media_used", e.getMediaUsed(),
+                "media_max", e.getMediaMax(),
+                "text_still_allowed", e.isTextStillAllowed()
+            ))
+        );
+    }
+
+    @ExceptionHandler(EventQuotaExceededException.class)
+    public ResponseEntity<ApiResponse<?>> handleEventQuota(EventQuotaExceededException e) {
+        return ResponseEntity.status(403).body(
+            ApiResponse.error("EVENT_QUOTA_EXCEEDED", e.getMessage(), Map.of(
+                "events_used", e.getEventsUsed(),
+                "events_max", e.getEventsMax()
+            ))
+        );
+    }
+
+    // Các exception khác...
+}
+```
+
+---
+
+## 14. THỨ TỰ BUILD
+
+### Phase 1 — MVP
+
+```
+Tuần 1-2: Foundation
+  [ ] Setup project Spring Boot + PostgreSQL + Redis
+  [ ] Flyway migrations cho tất cả tables
+  [ ] R2 config và R2StorageService
+  [ ] JWT auth (register, login, refresh)
+  [ ] PlanConfig và QuotaService
+
+Tuần 3-4: Core Features
+  [ ] Event CRUD + slug generation + QR code
+  [ ] Occasion CRUD
+  [ ] Media presign + confirm (image/video)
+  [ ] Text post
+  [ ] Quota enforcement (atomic)
+  [ ] GET /events/:id/quota endpoint
+
+Tuần 5-6: Realtime + Payment
+  [ ] SSE emitter manager
+  [ ] Liveshow endpoints
+  [ ] MoMo payment integration
+  [ ] Webhook handler (idempotent)
+  [ ] Subscription activation
+
+Tuần 7: Admin + Polish
+  [ ] Admin endpoints
+  [ ] Coupon system
+  [ ] Rate limiting
+  [ ] Error handling đầy đủ
+  [ ] Swagger documentation
+```
+
+### Phase 2
+
+```
+  [ ] VNPay integration
+  [ ] Thumbnail generation async
+  [ ] Private event password
+  [ ] Field definitions và field values
+  [ ] Moderation flow
+  [ ] Export album (ZIP)
+  [ ] Analytics endpoints
+```
+
+---
+
+> **Lưu ý khi làm việc với Claude Code:**
+> Build theo thứ tự: Entity → Repository → Service → Controller.
+> Luôn dùng `@Transactional` cho operations thay đổi nhiều bảng.
+> QuotaService phải dùng `SELECT FOR UPDATE` để tránh race condition.
+> Webhook handlers phải idempotent — check trạng thái trước khi xử lý.
+> Mọi endpoint public đều phải test với case event private.

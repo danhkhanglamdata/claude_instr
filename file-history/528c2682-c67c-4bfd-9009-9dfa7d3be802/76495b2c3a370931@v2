@@ -1,0 +1,89 @@
+# Phase 5: Move Hardcoded URLs to Config
+
+## Context Links
+- Audit report: `plans/reports/standards-260424-2055-code-standards-naming-audit.md`
+- Existing: `src/config/env.ts` for environment configuration
+
+## Overview
+- **Priority:** P3
+- **Current status:** Pending
+- **Brief description:** Extract hardcoded external URLs into centralized config
+
+## Key Insights
+- External URLs scattered across 16 files
+- 3 categories: picsum.photos (mock images), api.qrserver.com (QR generation), memoraize.vn (display URLs)
+- Some are in mock files (acceptable), others in production code (need moving)
+
+## URL Categories
+
+### 1. picsum.photos — Mock/Fallback Images (12 files)
+These are placeholder images for mock data. Most are in mock service files.
+
+**Critical locations to fix:**
+- `src/features/events/components/event-detail/SettingsTabContent.tsx` (6 occurrences)
+- `src/features/landing/LandingPage.tsx`
+- `src/features/blog/pages/BlogPage.tsx` (5 occurrences)
+
+**Acceptable in mock files:**
+- `src/services/mock/media.ts`
+- `src/services/mock/browser.ts`
+
+### 2. api.qrserver.com — QR Code Generation (3 files)
+These are third-party QR service URLs.
+
+**Locations to fix:**
+- `src/features/events/pages/host/EventLiveshow.tsx`
+- `src/features/events/components/event-detail/EventDetailHeader.tsx`
+- `src/features/events/components/event-detail/OverviewTab.tsx`
+
+### 3. memoraize.vn — Display URLs (5 files)
+Hardcoded domain in UI text.
+
+**Locations to fix:**
+- `src/features/payment/pages/Payment.tsx`
+- `src/features/auth/pages/Login.tsx`
+- `src/features/events/pages/host/Dashboard.tsx`
+- `src/features/events/pages/host/EventNew.tsx`
+- `src/features/events/components/event-detail/EventDetailHeader.tsx`
+
+## Implementation Steps
+
+### Step 1: Create URL constants file
+Create `src/config/external-urls.ts`:
+```typescript
+export const EXTERNAL_URLS = {
+  QR_SERVICE: 'https://api.qrserver.com',
+  MEMORAIZE_DOMAIN: 'https://memoraize.vn',
+  PLACEHOLDER_IMAGES: {
+    PICSUM: 'https://picsum.photos',
+    PRAVATAR: 'https://i.pravatar.cc',
+  },
+} as const;
+```
+
+### Step 2: Update critical locations
+Update production code files to use constants instead of hardcoded strings.
+
+### Step 3: Leave mock files as-is
+Mock data can keep hardcoded URLs — they're not production API calls.
+
+## Todo List
+- [ ] Create src/config/external-urls.ts
+- [ ] Update EventLiveshow.tsx to use QR_SERVICE constant
+- [ ] Update EventDetailHeader.tsx to use constants
+- [ ] Update OverviewTab.tsx to use constants
+- [ ] Update Payment.tsx to use MEMORAIZE_DOMAIN constant
+- [ ] Update Login.tsx to use MEMORAIZE_DOMAIN constant
+- [ ] Update Dashboard.tsx to use MEMORAIZE_DOMAIN constant
+- [ ] Run build to verify
+
+## Success Criteria
+- External URLs in production code use constants
+- Build passes with 0 errors
+- No functional change to URLs themselves
+
+## Risk Assessment
+- **Low** — URL values don't change, just references
+
+## Next Steps
+- All phases complete — run final build verification

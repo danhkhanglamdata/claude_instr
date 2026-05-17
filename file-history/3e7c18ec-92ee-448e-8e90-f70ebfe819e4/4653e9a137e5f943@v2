@@ -1,0 +1,140 @@
+# Guest UI Survey Report — MobilePreview vs EventPublicPage
+
+**Date:** 2026-04-29
+**Scope:** `src/features/events/pages/guest/` vs `MobilePreview.tsx` reference
+
+---
+
+## 1. Guest Components Inventory
+
+| File | Role | Lines |
+|------|------|-------|
+| `EventPublicPage.tsx` | Main orchestrator | 215 |
+| `GuestJoinScreen.tsx` | Pre-join landing | ~200 |
+| `GuestEventHeader.tsx` | Hero + backgrounds | ~150 |
+| `GuestGalleryView.tsx` | Media grid | ~300 |
+| `GuestUploadSheet.tsx` | Upload flow | ~400 |
+| `SocialProofBar.tsx` | Social proof | ~100 |
+| `PinScreen.tsx` | PIN protection | ~150 |
+| `FloatingUploadButton.tsx` | Sticky CTA | ~60 |
+| `AnonMessageModal.tsx` | Anonymous text | ~100 |
+| `EventInfoModal.tsx` | Event details | ~100 |
+| `ErrorNotFoundStates.tsx` | 3 state components | ~100 |
+
+**API hooks:** `useEventByShortCode`, `useOccasionMedia`, `useGuests`, `useGuestUpload`
+
+---
+
+## 2. Content/Structure Gaps
+
+| Element | MobilePreview | Actual | Status |
+|---------|--------------|--------|--------|
+| Event type badge | Black/40 backdrop pill, translated type | **MISSING** | GAP |
+| Date display | Calendar icon + DD.MM.YYYY | **MISSING** from header | GAP |
+| Location display | MapPin icon + text | **MISSING** from header | GAP |
+| Description | Italic below image | **MISSING** | GAP |
+| 2nd CTA ("Xem ảnh...") | White bg, border-cream-200 | **MISSING** (only upload + anon) | GAP |
+| Thank You Popup | Motion overlay + Heart icon | **Not implemented** | GAP |
+
+---
+
+## 3. Typography Violations (BRAND_SYSTEM)
+
+| Issue | MobilePreview | Actual | Fix |
+|-------|--------------|--------|-----|
+| Font | `fontFamily: 'Playfair Display'` explicit | Only `font-display` class | Add Playfair explicit |
+| Title size | 28px mobile | 36px mobile (`text-[2.25rem]`) | Should be `text-display-lg` = 36px |
+| Date/location | 10px, tracking-wide | Not rendered | Add to header |
+| Description | 13px italic stone-700 | Not rendered | Add below image |
+| Stone colors | `stone-950/700/500/400` | Multiple stone usages | Map to warm/cream tokens |
+
+---
+
+## 4. Color Violations (BRAND_SYSTEM)
+
+| Token Used | Should Be | Location |
+|------------|-----------|----------|
+| `stone-950` | `warm-900` | Phone mockup frame |
+| `stone-700` | `warm-900` | Text |
+| `stone-500` | `warm-600` | Labels |
+| `stone-400` | `warm-400` | Icons |
+| `stone-300` | `warm-400` | Placeholders |
+| `bg-[#0F0F0A]` | `bg-black` | Liveshow |
+| `border-cream-200` | `border-cream-200` | OK |
+
+---
+
+## 5. Animation Timing Differences
+
+| Element | MobilePreview | Actual | Fix |
+|---------|--------------|--------|-----|
+| Background rotation | 4000ms | 5000ms (EventPublic), 4500ms (GuestJoin) | Standardize to 4000ms |
+| Image fade | 1.5s landing, 1s grid | 1s header, 2.5s join screen | Match MobilePreview |
+
+---
+
+## 6. Layout Differences
+
+| Element | MobilePreview | Actual | Fix |
+|---------|--------------|--------|-----|
+| Tab style | Orange underline only | Pill with border + orange bg + shadow | Too heavy, simplify |
+| Empty state text | "Hãy trở thành..." italic | Emoji + longer text | Align with BRAND_SYSTEM |
+| Floating button text | "Chia sẻ ảnh" | "Chia sẻ khoảnh khắc" | Keep current (better) |
+| Floating visibility | Mobile visible | Desktop only `hidden md:flex` | Mobile needs it |
+| SocialProofBar | Not in preview | Exists in actual | Keep (good addition) |
+
+---
+
+## 7. What's Already Good
+
+- SocialProofBar component — matches BRAND_SYSTEM section 9
+- 4-states handling in GuestGalleryView (Loading/Error/Empty/Success)
+- AnonMessageModal + EventInfoModal — useful additions beyond preview
+- Lightbox integration
+- FeatureSlot for plan gating
+- Real API hooks wired (with mock fallback)
+
+---
+
+## 8. Critical Fixes Needed
+
+### P0 — Missing Content in Header
+- Event type badge (translated: "Đám cưới", "Sinh nhật", etc.)
+- Date with calendar icon
+- Location with map icon
+- Description text
+
+### P0 — Typography
+- Fix stone-* → warm-*/cream-* tokens
+- Add explicit Playfair Display font
+
+### P1 — Animation
+- Standardize background rotation to 4000ms
+
+### P1 — Layout
+- Floating button visible on mobile
+- Simplify tab style (underline only, not pill)
+
+### P2 — Enhancement
+- Thank You Popup after successful upload
+
+---
+
+## 9. Files Needing Changes
+
+| File | Changes |
+|------|---------|
+| `GuestEventHeader.tsx` | Add type badge, date, location, description; fix stone colors |
+| `GuestJoinScreen.tsx` | Fix stone colors, animation timing |
+| `GuestGalleryView.tsx` | Simplify tab style |
+| `FloatingUploadButton.tsx` | Show on mobile |
+| `MobilePreview.tsx` | Fix stone → warm tokens |
+
+---
+
+## 10. Unresolved Questions
+
+1. Should date/location show in header or only in EventInfoModal?
+2. Is Thank You Popup needed — it's in MobilePreview but marked as enhancement?
+3. Should "Xem ảnh mọi người đã gửi" be a 2nd CTA button?
+4. Should background rotation be 4000ms (preview) or 5000ms (current)?

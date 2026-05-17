@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "plugins": {
+    "superpowers@claude-plugins-official": [
+      {
+        "scope": "local",
+        "projectPath": "C:\\Users\\Admin\\evenvibe",
+        "installPath": "C:\\Users\\Admin\\.claude\\plugins\\cache\\claude-plugins-official\\superpowers\\5.0.7",
+        "version": "5.0.7",
+        "installedAt": "2026-03-28T13:54:17.640Z",
+        "lastUpdated": "2026-04-02T13:45:17.584Z",
+        "gitCommitSha": "eafe962b18f6c5dc70fb7c8cc7e83e61f4cdde06"
+      }
+    ],
+    "frontend-design@claude-plugins-official": [
+      {
+        "scope": "local",
+        "projectPath": "C:\\Users\\Admin\\OneDrive\\Máy tính\\review_gsd",
+        "installPath": "C:\\Users\\Admin\\.claude\\plugins\\cache\\claude-plugins-official\\frontend-design\\unknown",
+        "version": "unknown",
+        "installedAt": "2026-04-15T15:43:13.225Z",
+        "lastUpdated": "2026-04-15T15:43:13.225Z"
+      }
+    ],
+    "warp@claude-code-warp": [
+      {
+        "scope": "user",
+        "installPath": "C:\\Users\\Admin\\.claude\\plugins\\cache\\claude-code-warp\\warp\\2.0.0",
+        "version": "2.0.0",
+        "installedAt": "2026-05-09T13:42:03.446Z",
+        "lastUpdated": "2026-05-09T13:42:03.446Z",
+        "gitCommitSha": "b8ad3cc6c1e40b2d2a944f900a4ae0904a54dd7f"
+      }
+    ]
+  }
+}

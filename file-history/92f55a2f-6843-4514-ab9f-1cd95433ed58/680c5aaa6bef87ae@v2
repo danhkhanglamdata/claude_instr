@@ -1,0 +1,105 @@
+import { Media as MediaItem } from '../../types';
+import apiClient from './client';
+import { endpoints } from './endpoints';
+
+export type { MediaItem };
+
+export interface MediaFieldValue {
+  field_key: string;
+  value_text: string | null;
+  value_options: string[] | null;
+}
+
+export interface MediaPagination {
+  page: number; per_page: number; total: number; total_pages: number;
+}
+
+export interface MediaListResponse {
+  media: MediaItem[];
+  pagination: MediaPagination;
+}
+
+export interface PresignResponse {
+  media_id: string;
+  presigned_url: string;
+  presigned_method: 'PUT';
+  expires_at: string;
+  required_headers: Record<string, string>;
+}
+
+export interface ConfirmUploadPayload {
+  media_id: string;
+  display_name: string | null;
+  is_anonymous: boolean;
+  field_values: Array<{ field_key: string; value_text?: string; value_options?: string[] }>;
+}
+
+export const mediaApi = {
+  getByOccasion: (occasionId: string, params?: {
+    page?: number; per_page?: number; sort?: 'newest' | 'oldest';
+  }) =>
+    apiClient.get<MediaListResponse>(endpoints.occasions.media(occasionId), { params }).then(r => r.data),
+
+  getByEvent: (eventId: string, params?: {
+    page?: number; per_page?: number; occasion_id?: string;
+    moderation_status?: 'pending' | 'approved' | 'rejected';
+  }) =>
+    apiClient.get<MediaListResponse>(endpoints.media.byEvent(eventId), { params }).then(r => r.data),
+
+  presign: (occasionId: string, d: {
+    filename: string; mime_type: string; file_size_bytes: number; is_anonymous: boolean;
+  }) =>
+    apiClient.post<PresignResponse>(endpoints.occasions.presign(occasionId), d).then(r => r.data),
+
+  uploadToR2: (presignedUrl: string, file: File, onProgress?: (pct: number) => void): Promise<void> => {
+    if (presignedUrl.includes('mock-r2')) {
+      return new Promise((resolve) => {
+        let pct = 0;
+        const int = setInterval(() => {
+          pct += 25;
+          if (onProgress) onProgress(pct);
+          if (pct >= 100) { clearInterval(int); resolve(); }
+        }, 150);
+      });
+    }
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && onProgress) onProgress(Math.round((e.loaded / e.total) * 100));
+      };
+      xhr.onload = () =>
+        xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`R2 upload HTTP ${xhr.status}`));
+      xhr.onerror = () => reject(new Error('Mất kết nối trong quá trình upload'));
+      xhr.open('PUT', presignedUrl);
+      xhr.setRequestHeader('Content-Type', file.type);
+      xhr.send(file);
+    });
+  },
+
+  confirm: (occasionId: string, d: ConfirmUploadPayload) =>
+    apiClient.post<{ media: MediaItem }>(endpoints.occasions.confirm(occasionId), d).then(r => r.data),
+
+  delete: (mediaId: string) =>
+    apiClient.delete(endpoints.media.delete(mediaId)).then(r => r.data),
+
+  approve: (mediaId: string) =>
+    apiClient.patch(endpoints.media.approve(mediaId)).then(r => r.data),
+
+  reject: (mediaId: string, reason?: string) =>
+    apiClient.patch(endpoints.media.reject(mediaId), { reason }).then(r => r.data),
+
+  getAnonymousIdentity: (eventId: string, mediaId: string) =>
+    apiClient.get<{ real_name: string | null; session_fingerprint: string; uploaded_at: string }>(
+      endpoints.events.mediaIdentity(eventId, mediaId)
+    ).then(r => r.data),
+
+  startExport: (eventId: string) =>
+    apiClient.post<{ job_id: string; status: string; estimated_seconds: number }>(
+      endpoints.events.export(eventId)
+    ).then(r => r.data),
+
+  pollExportStatus: (jobId: string) =>
+    apiClient.get<{ status: 'processing' | 'ready'; download_url?: string; expires_at?: string }>(
+      endpoints.exports.status(jobId)
+    ).then(r => r.data),
+};

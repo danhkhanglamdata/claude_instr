@@ -1,0 +1,197 @@
+import React from 'react';
+import { motion } from 'motion/react';
+import { Settings as SettingsIcon, Tv } from 'lucide-react';
+import { useUpdateEvent } from '../../../../hooks/api/useEvents';
+import { cn } from '../../../../utils';
+import { useAuthStore } from '../../../../store';
+import { featureService, FEATURES } from '../../../../services/featureService';
+import { Event } from '../../../../types';
+import { PreviewPanel } from './components/PreviewPanel';
+import { LiveshowTab } from './components/LiveshowTab';
+import { GeneralSettings } from './components/GeneralSettings';
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+
+const SUB_TABS = [
+  { id: 'general',  label: 'Tổng quan', Icon: SettingsIcon },
+  { id: 'liveshow', label: 'Liveshow',  Icon: Tv },
+] as const;
+
+// ─── Props ────────────────────────────────────────────────────────────────────
+
+interface SettingsTabContentProps {
+  event: Event;
+  onSave: (fields: Record<string, unknown>) => void;
+}
+
+// ─── Main component ───────────────────────────────────────────────────────────
+
+export function SettingsTabContent({ event, onSave }: SettingsTabContentProps) {
+  const { user } = useAuthStore();
+  const eventId = (event as unknown as Record<string, unknown>).id as string;
+  const updateEvent = useUpdateEvent(eventId);
+
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+
+  const [activeSubTab, setActiveSubTab] = React.useState<'general' | 'liveshow'>('general');
+  const [previewMode, setPreviewMode]   = React.useState<'landing' | 'grid'>('landing');
+
+  // Form state
+  const [formData, setFormData] = React.useState({
+    title:       event.title       ?? '',
+    date:        event.starts_at?.split('T')[0] ?? '',
+    type:        event.event_type  ?? 'wedding',
+    occasions:   event.occasions?.map(o => o.title) ?? [],
+    description: event.subtitle    ?? '',
+    location:    event.location    ?? '',
+    coverImage:  event.cover_image_url ?? '',
+  });
+
+  const [isPublic,            setIsPublic]            = React.useState(event.is_public ?? true);
+  const [isAutoThankYou,      setIsAutoThankYou]        = React.useState(event.settings?.is_auto_thank_you_enabled ?? false);
+  const [thankYouMessage,     setThankYouMessage]       = React.useState(event.settings?.thank_you_message ?? 'Cảm ơn bạn đã tham gia buổi tiệc và gửi tặng những tấm ảnh tuyệt vời!');
+  const [selectedBackgrounds,  setSelectedBackgrounds]  = React.useState<string[]>(event.settings?.album_backgrounds ?? []);
+  const [showQrOnLiveshow,    setShowQrOnLiveshow]      = React.useState(event.settings?.show_qr_on_liveshow ?? true);
+  const [hideSideImages,      setHideSideImages]        = React.useState(event.settings?.hide_side_images_on_liveshow ?? false);
+  const [isTickerEnabled,     setIsTickerEnabled]       = React.useState(event.settings?.is_ticker_enabled ?? true);
+  const [tickerTexts,          setTickerTexts]           = React.useState<string[]>(event.settings?.ticker_texts ?? [
+    'Hãy quét mã QR để chia sẻ những khoảnh khắc tuyệt vời của bạn ngay bây giờ!',
+    'Gửi ảnh, video và lời chúc trực tiếp lên màn hình lớn',
+  ]);
+  const [liveshowStyle, setLiveshowStyle] = React.useState<'bento' | 'polaroid'>(event.settings?.liveshow_style === 'polaroid' ? 'polaroid' : 'bento');
+  const [isModerationEnabled, setIsModerationEnabled] = React.useState(event.settings?.moderation_enabled ?? false);
+
+  // Prev values for cancel
+  const prevDesc = React.useRef('');
+
+  // Sync preview mode with active sub-tab
+  React.useEffect(() => {
+    if (activeSubTab === 'general') setPreviewMode('landing');
+  }, [activeSubTab]);
+
+  const isFeatureOn = (f: string) => featureService.isFeatureEnabled(f, user?.plan);
+
+  const handleCoverChange = () => fileInputRef.current?.click();
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const url = reader.result as string;
+      setFormData(prev => ({ ...prev, coverImage: url }));
+      onSave({ cover_image_url: url });
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleUploadFile = async (file: File): Promise<string> => {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(reader.result as string);
+      reader.readAsDataURL(file);
+    });
+  };
+
+  // Shared preview props
+  const previewProps = {
+    title:              formData.title,
+    type:               formData.type as any,
+    date:               formData.date,
+    location:           formData.location,
+    coverImage:         formData.coverImage,
+    occasions:          formData.occasions,
+    description:        formData.description,
+    isPublic,
+    accessPin:          '',
+    showThankYouPopup:  false,
+    thankYouMessage,
+    onClosePopup:       () => {},
+    backgrounds:        selectedBackgrounds,
+  };
+
+  return (
+    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
+      {/* Sub-tab nav */}
+      <div className="flex items-center gap-6 border-b border-cream-200 overflow-x-auto hide-scrollbar">
+        {SUB_TABS.map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            onClick={() => setActiveSubTab(id)}
+            className={cn(
+              'flex items-center gap-2 px-1 pb-3 text-[13px] font-bold transition-all relative whitespace-nowrap',
+              activeSubTab === id ? 'text-orange-500' : 'text-warm-600 hover:text-warm-900',
+            )}
+          >
+            <Icon className="w-4 h-4" />
+            {label}
+            {activeSubTab === id && (
+              <motion.div layoutId="settingsSubTab" className="absolute bottom-0 left-0 right-0 h-0.5 bg-orange-500 rounded-full" />
+            )}
+          </button>
+        ))}
+      </div>
+
+      {/* ── General ─────────────────────────────────────────────────────────── */}
+      {activeSubTab === 'general' && (
+        <div className="grid grid-cols-1 lg:grid-cols-[780px_minmax(300px,1fr)] gap-0 lg:gap-x-20 lg:h-[calc(100vh-220px)]">
+          {/* Cột 1: Form thông tin */}
+          <div className="h-full lg:overflow-y-auto hide-scrollbar px-0 lg:pr-4">
+            <GeneralSettings
+              formData={formData}
+              setFormData={setFormData}
+              fileInputRef={fileInputRef}
+              handleFileUpload={handleFileUpload}
+              handleCoverChange={handleCoverChange}
+              descExpanded={false}
+              setDescExpanded={() => {}}
+              prevDesc={prevDesc}
+              onSave={onSave}
+              setPreviewMode={setPreviewMode}
+              isPublic={isPublic}
+              setIsPublic={setIsPublic}
+              isAutoThankYou={isAutoThankYou}
+              setIsAutoThankYou={setIsAutoThankYou}
+              thankYouMessage={thankYouMessage}
+              setThankYouMessage={setThankYouMessage}
+              selectedBackgrounds={selectedBackgrounds}
+              setSelectedBackgrounds={setSelectedBackgrounds}
+              handleUploadFile={handleUploadFile}
+              isModerationEnabled={isModerationEnabled}
+              setIsModerationEnabled={(v) => {
+                setIsModerationEnabled(v);
+                onSave({ settings: { moderation_enabled: v } });
+              }}
+              isBusinessPlan={true}
+            />
+          </div>
+          {/* Cột 2: Mobile preview */}
+          <aside className="hidden lg:block h-full overflow-y-auto scrollbar-hide order-3">
+            <PreviewPanel mode={previewMode} onModeChange={setPreviewMode} previewProps={previewProps} />
+          </aside>
+        </div>
+      )}
+
+      {/* ── Liveshow ────────────────────────────────────────────────────────── */}
+      {activeSubTab === 'liveshow' && (
+        <LiveshowTab
+          event={event as unknown as Record<string, unknown>}
+          formData={formData}
+          qrCodeUrl={event.qr_code_url}
+          hideSideImages={hideSideImages}
+          showQrOnLiveshow={showQrOnLiveshow}
+          isTickerEnabled={isTickerEnabled}
+          tickerTexts={tickerTexts}
+          liveshowStyle={liveshowStyle}
+          setLiveshowStyle={setLiveshowStyle}
+          setShowQrOnLiveshow={setShowQrOnLiveshow}
+          setHideSideImages={setHideSideImages}
+          setIsTickerEnabled={setIsTickerEnabled}
+          setTickerTexts={setTickerTexts}
+          onSave={onSave}
+          isFeatureOn={isFeatureOn}
+        />
+      )}
+    </div>
+  );
+}

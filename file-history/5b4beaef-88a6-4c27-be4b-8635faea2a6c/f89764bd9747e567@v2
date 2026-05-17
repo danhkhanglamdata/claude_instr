@@ -1,0 +1,259 @@
+# Backend Code Standards (Spring Boot 3 / Java 21)
+
+**Last Updated:** 2026-05-14
+**Applies to:** `backend/` directory (Java files, `pom.xml`)
+
+> Full SaaS philosophy: see [project_in4/BACKEND_SAAS_STANDARDS.md](../project_in4/BACKEND_SAAS_STANDARDS.md)
+
+## 1. Architecture Layers
+
+Mandatory layer order. No skipping.
+
+```
+Request
+  ↓
+Controller (endpoint, validation, mapping)
+  ↓
+Service (business logic, transactions)
+  ↓
+Repository (data access)
+  ↓
+Entity / Database
+```
+
+### Controller Responsibility
+- Map HTTP paths → Service methods
+- Validate request DTOs (Bean Validation `@Valid`)
+- Return response DTOs, never raw Entities
+- Authorize via `@PreAuthorize` on class or method
+- Delegate all logic to Service
+
+**Anti-pattern:** Service call + DTO mapping in controller logic. Move to Service.
+
+### Service Responsibility
+- Validate domain rules
+- Orchestrate transactions (`@Transactional`)
+- Call repositories to read/write data
+- Map Entity ↔ DTO via MapStruct
+- Return domain responses
+
+**Anti-pattern:** HTTP details (status codes, headers) in Service.
+
+### Repository Responsibility
+- Find, save, delete via JPA
+- Custom `@Query` methods for complex filters
+- Never contain business logic
+
+---
+
+## 2. DTO Rules
+
+**All external APIs must use DTOs, never raw Entities.**
+
+```java
+// ❌ WRONG
+@GetMapping("/{id}")
+public Event getEvent(@PathVariable UUID id) {
+  return eventRepository.findById(id).orElseThrow();
+}
+
+// ✅ CORRECT
+@GetMapping("/{id}")
+public EventResponse getEvent(@PathVariable UUID id) {
+  Event entity = eventRepository.findById(id).orElseThrow();
+  return eventMapper.toResponse(entity);
+}
+```
+
+**Request DTO validation:**
+
+```java
+public class CreateEventRequest {
+  @NotBlank(message = "Title is required")
+  private String title;
+
+  @Pattern(regexp = "\\w+", message = "Slug must be alphanumeric")
+  private String slug;
+
+  @Positive(message = "Max uploads must be > 0")
+  private Integer maxUploads;
+}
+```
+
+---
+
+## 3. Entity Design
+
+### Field Naming
+- **Database columns:** snake_case (`first_name`, `event_id`, `created_at`)
+- **Java fields:** camelCase (`firstName`, `eventId`, `createdAt`)
+- Let JPA handle mapping via `@Column(name = "...")`
+
+### Relationships
+- Always use `fetch = FetchType.LAZY` for `@ManyToOne`, `@OneToMany`
+- Join only when needed (in Service, not Entity initialization)
+- Never use eager fetch on large collections
+
+```java
+@Entity
+@Table(name = "media_files")
+public class MediaFile {
+  @Id
+  private UUID id;
+
+  @Column(name = "occasion_id", nullable = false)
+  private UUID occasionId;
+
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn(name = "occasion_id", insertable = false, updatable = false)
+  private Occasion occasion;
+
+  @Column(name = "created_at")
+  @CreationTimestamp
+  private LocalDateTime createdAt;
+}
+```
+
+### Timestamps
+Use `@CreationTimestamp` and `@UpdateTimestamp` from Hibernate, not manual date handling.
+
+---
+
+## 4. Service Implementation
+
+### Transactional Boundaries
+- `@Transactional` on public methods that modify data (Service, not Repository)
+- `readOnly = true` for queries (improves performance)
+
+```java
+@Service
+public class EventServiceImpl implements EventService {
+
+  @Transactional
+  public EventResponse createEvent(CreateEventRequest req, UUID hostId) {
+    if (eventRepository.existsByHostIdAndSlug(hostId, req.getSlug())) {
+      throw new DuplicateSlugException();
+    }
+    Event event = new Event();
+    event.setTitle(req.getTitle());
+    event.setHostId(hostId);
+    Event saved = eventRepository.save(event);
+    return eventMapper.toResponse(saved);
+  }
+
+  @Transactional(readOnly = true)
+  public EventResponse getEvent(UUID id, UUID hostId) {
+    Event event = eventRepository.findByIdAndHostId(id, hostId)
+      .orElseThrow(EventNotFoundException::new);
+    return eventMapper.toResponse(event);
+  }
+}
+```
+
+### MapStruct Mapping
+
+```java
+@Mapper(componentModel = "spring")
+public interface EventMapper {
+  EventResponse toResponse(Event entity);
+  Event toEntity(CreateEventRequest req);
+  void updateFromRequest(UpdateEventRequest req, @MappingTarget Event entity);
+}
+```
+
+---
+
+## 5. Bean Validation
+
+**Always validate request DTOs at Controller level.**
+
+```java
+@PostMapping
+public ResponseEntity<EventResponse> create(
+  @Valid @RequestBody CreateEventRequest req,
+  @AuthenticationPrincipal UserPrincipal principal
+) {
+  return ResponseEntity.ok(eventService.createEvent(req, principal.getId()));
+}
+```
+
+---
+
+## 6. Exception Handling
+
+Use **global exception handler** for consistent error responses.
+
+```java
+@RestControllerAdvice
+public class GlobalExceptionHandler {
+  @ExceptionHandler(EventNotFoundException.class)
+  public ResponseEntity<StandardErrorResponse> handleNotFound(
+    EventNotFoundException ex, HttpServletRequest request
+  ) {
+    return ResponseEntity
+      .status(HttpStatus.NOT_FOUND)
+      .body(new StandardErrorResponse(
+        HttpStatus.NOT_FOUND.value(),
+        ex.getMessage(),
+        request.getRequestURI()
+      ));
+  }
+}
+```
+
+**Never return error details in Service.** Throw exceptions; handler maps them to HTTP responses.
+
+---
+
+## 7. Naming Conventions
+
+| Type | Convention | Example |
+|------|-----------|---------|
+| Package | lowercase | `com.example.joysnap.service.impl` |
+| Class | PascalCase | `EventService`, `UserController` |
+| Method | camelCase | `findEventById`, `createEvent` |
+| Constant | UPPER_SNAKE_CASE | `MAX_UPLOAD_SIZE` |
+| DB column | snake_case | `event_id`, `created_at` |
+| Java field | camelCase | `eventId`, `createdAt` |
+
+---
+
+## 8. Security
+
+### JWT & Authentication
+- `JwtTokenProvider` generates/validates HS256 tokens
+- `JwtAuthenticationFilter` extracts Bearer token, loads UserPrincipal
+- `@PreAuthorize("hasRole(...)")` or `@AuthenticationPrincipal` on controller methods
+
+```java
+@PostMapping("/{eventId}/media/{mediaId}/approve")
+@PreAuthorize("hasRole('HOST')")
+public ResponseEntity<MediaResponse> approveMedia(
+  @PathVariable UUID eventId,
+  @PathVariable UUID mediaId,
+  @AuthenticationPrincipal UserPrincipal principal
+) {
+  return ResponseEntity.ok(mediaService.approveMedia(eventId, mediaId, principal.getId()));
+}
+```
+
+### Rate Limiting
+Configured via `RateLimitFilter` + `RateLimitProperties` — applied per endpoint, separate limits for authenticated users vs guests.
+
+---
+
+## 9. Testing
+
+- Unit tests: `src/test/java`
+- Use `@SpringBootTest` for integration tests
+- Mock repositories via `@MockBean`, not hand-rolled mocks
+- Test both happy path + error scenarios
+
+---
+
+## Related Documents
+
+- [Backend Requirements & Alignment](./backend-requirements.md) — API contract, FE↔BE mismatches
+- [Backend API Specification](./backend-api-spec.md) — Endpoint details
+- [Database Schema](./db-schema.md) — Entity definitions
+- [BACKEND_SAAS_STANDARDS.md](../project_in4/BACKEND_SAAS_STANDARDS.md) — Full philosophy & checklist

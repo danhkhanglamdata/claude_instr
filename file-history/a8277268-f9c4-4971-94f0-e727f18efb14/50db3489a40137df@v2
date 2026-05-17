@@ -1,0 +1,1191 @@
+# Memoraize — Backend Specification
+
+> **Stack:** Java 21 · Spring Boot 3 · PostgreSQL · Redis · Cloudflare R2 · Resend · Sepay (VietQR)
+> **Package:** `com.example.joysnap`
+> **URL prefix:** `/api/` (aligned to Frontend contract — FE is source of truth)
+> **Last updated:** 2026-05-16
+
+---
+
+## MỤC LỤC
+
+1. [Triết lý & ràng buộc](#1-triết-lý--ràng-buộc)
+2. [Tổng quan kiến trúc](#2-tổng-quan-kiến-trúc)
+3. [Tech stack & dependencies](#3-tech-stack--dependencies)
+4. [Cấu trúc project](#4-cấu-trúc-project)
+5. [Database schema](#5-database-schema)
+6. [API endpoints](#6-api-endpoints)
+7. [Plan & quota system](#7-plan--quota-system)
+8. [Auth module (Email + Google OAuth)](#8-auth-module)
+9. [Event & Occasion module](#9-event--occasion-module)
+10. [Media module (Upload + Moderation)](#10-media-module)
+11. [Liveshow module (SSE)](#11-liveshow-module-sse)
+12. [Payment module (Sepay + VietQR)](#12-payment-module-sepay--vietqr)
+13. [Coupon module](#13-coupon-module)
+14. [Redis — cache & queue](#14-redis--cache--queue)
+15. [Security](#15-security)
+16. [Error handling](#16-error-handling)
+17. [Thứ tự build (phases)](#17-thứ-tự-build-phases)
+
+> Standards & conventions chi tiết: `project_in4/BACKEND_SAAS_STANDARDS.md`
+> API contract chi tiết: `docs/backend-api-spec.md`
+> DB schema chi tiết: `docs/db-schema.md`
+> Sepay/VietQR chi tiết: `docs/payment-sepay-vietqr-spec.md`
+
+---
+
+## 1. TRIẾT LÝ & RÀNG BUỘC
+
+### 1.1 Vai trò trong sản phẩm
+
+Memoraize là nền tảng chia sẻ ảnh/video sự kiện cho thị trường Việt Nam. Host tạo event → share QR → Guest scan QR upload ảnh không cần app, không đăng ký. Backend là phần phục vụ FE đã xây xong (React 19 SPA) và phải tuân thủ API contract FE đã định nghĩa.
+
+### 1.2 Ràng buộc cứng — không thay đổi trong v1
+
+- **FE là source of truth** cho mọi API contract. BE phải conform — không tự ý đổi response shape, field name, URL path.
+- **Chỉ build Host + Guest** — KHÔNG có Admin app. Plan/coupon config seed qua Flyway migration; muốn đổi giá → migration mới.
+- **Per-event one-time pricing** — mỗi event mua plan riêng qua VietQR/Sepay, KHÔNG có subscription monthly.
+- **Stateless API** — JWT cho Host, `X-Session-ID` header cho Guest. KHÔNG lưu session server-side. Redis chỉ dùng cache + JWT blacklist + simple queue.
+- **Upload không qua BE server** — Client xin presigned URL → upload thẳng R2 → BE chỉ ghi metadata khi confirm.
+- **KISS/YAGNI** — không build feature không có UI/use case rõ ràng trong FE. Khi nghi ngờ, hỏi.
+
+### 1.3 Bốn nguyên tắc không thể vi phạm
+
+1. **Controller chỉ route.** Không business logic trong Controller. Validate DTO bằng Bean Validation, gọi Service, trả ApiResponse.
+2. **Không expose Entity ra ngoài.** Mọi response qua DTO. Entity chỉ sống ở Repository + Service.
+3. **Service là trái tim.** Toàn bộ business logic ở Service. `@Transactional` ở method level. Repository không gọi Service.
+4. **Fail fast, fail clearly.** Validate sớm. Throw custom exception. `@RestControllerAdvice` map về HTTP status + ApiResponse nhất quán.
+
+---
+
+## 2. TỔNG QUAN KIẾN TRÚC
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                       FRONTEND (React 19 SPA)                │
+│   Host App (desktop-first)    │    Guest App (mobile-first)  │
+└──────────────────────────┬──────────────────────────────────┘
+                           │ HTTPS — REST /api/* + SSE /api/e/:id/liveshow/stream
+                           │ Authorization: Bearer <JWT> (host)
+                           │ X-Session-ID: <uuid>          (guest)
+┌──────────────────────────▼──────────────────────────────────┐
+│              SPRING BOOT 3 APPLICATION (Java 21)             │
+│                                                               │
+│  Controllers (route only)                                     │
+│  ├─ AuthController     ├─ EventController                    │
+│  ├─ OccasionController ├─ MediaController                    │
+│  ├─ LiveshowController ├─ PaymentController                  │
+│  └─ CouponController                                          │
+│                                                               │
+│  Services (business logic, @Transactional)                    │
+│  ├─ AuthService    ├─ EventService    ├─ MediaService        │
+│  ├─ OccasionSvc    ├─ LiveshowSvc     ├─ PaymentService      │
+│  ├─ PlanService    ├─ QuotaService    ├─ CouponService       │
+│  ├─ R2StorageSvc   ├─ MailService     └─ SseEmitterManager   │
+│                                                               │
+│  Filters: JwtAuthFilter · GuestSessionFilter · RateLimitFilter│
+│  Mappers (MapStruct) · Repositories (Spring Data JPA)         │
+└──────┬───────────────┬──────────────┬───────────────┬────────┘
+       │               │              │               │
+       ▼               ▼              ▼               ▼
+   PostgreSQL       Redis        Cloudflare R2     Sepay API
+   (primary)    (cache + JWT    (media files +    (VietQR gen +
+                 blacklist +     thumbnails)       webhook)
+                 simple queue)
+                                                       │
+                                                       ▼
+                                                    Resend
+                                                    (email)
+```
+
+---
+
+## 3. TECH STACK & DEPENDENCIES
+
+| Layer | Tech | Phiên bản | Note |
+|---|---|---|---|
+| Framework | Spring Boot | 3.4.x | Đã có |
+| Language | Java | 21 | Đã có |
+| Build | Maven | 3.9+ | Đã có |
+| Database | PostgreSQL | 15+ | Đã có |
+| Cache | Redis | 7+ | Đã có |
+| Object storage | Cloudflare R2 | S3-compatible | Đã có |
+| Email | Resend | API | Đã có |
+| Auth | jjwt | 0.12.6 | Đã có |
+| OAuth | spring-security-oauth2-client | 6.x | **CẦN THÊM** |
+| Mapping | MapStruct | 1.5.5 | Đã có |
+| Rate limit | Bucket4j | 8.10.1 | Đã có |
+| Docs | Springdoc OpenAPI | 2.8.5 | Đã có |
+| Migration | **Flyway** | 10.x | **CẦN THÊM** |
+| Payment | Sepay HTTP API | REST | Không có SDK — gọi HTTP trực tiếp |
+
+### Maven dependencies key
+
+```xml
+<!-- Core -->
+spring-boot-starter-web
+spring-boot-starter-data-jpa
+spring-boot-starter-security
+spring-boot-starter-validation
+spring-boot-starter-data-redis
+
+<!-- OAuth2 client (Google) -->
+spring-boot-starter-oauth2-client
+
+<!-- DB migration -->
+flyway-core
+flyway-database-postgresql
+
+<!-- AWS S3 SDK for R2 (đã có) -->
+software.amazon.awssdk:s3
+software.amazon.awssdk:url-connection-client
+
+<!-- JWT (đã có) -->
+io.jsonwebtoken:jjwt-api / jjwt-impl / jjwt-jackson
+
+<!-- Utils (đã có) -->
+lombok
+org.mapstruct:mapstruct
+org.springdoc:springdoc-openapi-starter-webmvc-ui
+com.bucket4j:bucket4j-core
+
+<!-- Resend (đã có via WebClient) -->
+spring-boot-starter-webflux
+
+<!-- Testing -->
+spring-boot-starter-test
+testcontainers-postgresql
+greenmail (email integration test)
+```
+
+### Environment variables
+
+Tất cả secret/config externalize qua env. KHÔNG hardcode trong code. `application-local.yml` không commit lên git.
+
+```yaml
+# Database
+DB_URL=jdbc:postgresql://localhost:5432/memoraize
+DB_USERNAME=
+DB_PASSWORD=
+
+# Redis
+REDIS_HOST=localhost
+REDIS_PORT=6379
+REDIS_PASSWORD=
+
+# JWT
+JWT_SECRET=                          # min 256-bit
+JWT_ACCESS_TTL_MS=900000             # 15 min
+JWT_REFRESH_TTL_MS=2592000000        # 30 days
+
+# Cloudflare R2
+R2_ACCOUNT_ID=
+R2_ACCESS_KEY_ID=
+R2_SECRET_ACCESS_KEY=
+R2_BUCKET=
+R2_PUBLIC_BASE_URL=                  # https://cdn.memoraize.vn  (custom domain)
+
+# Resend
+RESEND_API_KEY=
+MAIL_FROM=noreply@memoraize.vn
+MAIL_FROM_NAME=Memoraize
+
+# Google OAuth2
+GOOGLE_OAUTH_CLIENT_ID=
+GOOGLE_OAUTH_CLIENT_SECRET=
+GOOGLE_OAUTH_REDIRECT_URI=https://api.memoraize.vn/api/auth/oauth2/google/callback
+
+# Sepay (VietQR)
+SEPAY_API_KEY=                       # Bearer token cho Sepay HTTP API
+SEPAY_BANK_ACCOUNT=                  # Số tài khoản nhận tiền
+SEPAY_BANK_NAME=                     # VD: MBBank, Vietcombank
+SEPAY_BANK_BIN=                      # NAPAS bank BIN code
+SEPAY_WEBHOOK_SECRET=                # Verify webhook authenticity
+
+# App
+APP_PUBLIC_URL=https://memoraize.vn
+API_PUBLIC_URL=https://api.memoraize.vn
+CORS_ALLOWED_ORIGINS=https://memoraize.vn,http://localhost:3000
+```
+
+---
+
+## 4. CẤU TRÚC PROJECT
+
+```
+backend/
+├── pom.xml
+├── src/main/java/com/example/joysnap/
+│   ├── JoySnapApplication.java
+│   │
+│   ├── annotation/             ← @CurrentUser, @CurrentGuestSession
+│   ├── aspect/                 ← AOP (logging, metrics)
+│   ├── bootstrap/              ← DataInitializer (seed Role nếu cần)
+│   │
+│   ├── config/
+│   │   ├── SecurityConfig.java
+│   │   ├── R2Config.java
+│   │   ├── RedisConfig.java
+│   │   ├── ResendConfig.java   ← WebClient cho Resend
+│   │   ├── AsyncConfig.java
+│   │   ├── OpenApiConfig.java
+│   │   ├── CorsConfig.java
+│   │   ├── OAuth2Config.java   ← NEW (Google)
+│   │   ├── SepayConfig.java    ← NEW
+│   │   └── properties/         ← @ConfigurationProperties
+│   │
+│   ├── constant/               ← Enums: PlanSlug, EventStatus, MediaType, ModerationStatus, PaymentStatus, AuthProvider
+│   │
+│   ├── controller/
+│   │   ├── AuthController.java         ← /api/auth/**
+│   │   ├── EventController.java        ← /api/events/**, /api/e/**
+│   │   ├── OccasionController.java     ← /api/occasions/**
+│   │   ├── MediaController.java        ← /api/media/**, upload presign/confirm
+│   │   ├── LiveshowController.java     ← /api/e/:id/liveshow/**
+│   │   ├── PaymentController.java      ← /api/payments/**
+│   │   ├── CouponController.java       ← /api/coupons/**
+│   │   ├── SepayWebhookController.java ← /api/webhooks/sepay (public + verify)
+│   │   └── OAuth2Controller.java       ← /api/auth/oauth2/google/**
+│   │
+│   ├── dto/
+│   │   ├── common/             ← ApiResponse<T>, PaginationDTO
+│   │   ├── auth/               ← Login/Register/OAuth DTOs
+│   │   ├── event/              ← CreateEvent/UpdateEvent/EventResponse
+│   │   ├── occasion/
+│   │   ├── media/              ← Presign/Confirm/MediaResponse
+│   │   ├── payment/            ← CreatePayment/PaymentResponse/SepayWebhookPayload
+│   │   ├── coupon/
+│   │   ├── plan/               ← PlanResponse, EventPermissions
+│   │   └── liveshow/
+│   │
+│   ├── entity/
+│   │   ├── common/             ← DateAuditing, UserDateAuditing (đã có)
+│   │   ├── User.java
+│   │   ├── Event.java
+│   │   ├── Occasion.java               ← REBUILD từ EventAlbum
+│   │   ├── Media.java                  ← REBUILD từ MediaFile
+│   │   ├── Plan.java                   ← NEW (4 rows seeded)
+│   │   ├── EventSubscription.java      ← NEW (mua plan cho event)
+│   │   ├── Payment.java                ← NEW
+│   │   ├── Coupon.java                 ← NEW
+│   │   ├── CouponRedemption.java       ← NEW (idempotency)
+│   │   ├── RefreshToken.java
+│   │   └── PasswordResetToken.java
+│   │
+│   ├── exception/
+│   │   ├── AppException.java           ← base
+│   │   ├── ResourceNotFoundException.java
+│   │   ├── UnauthorizedException.java
+│   │   ├── ForbiddenException.java
+│   │   ├── ConflictException.java
+│   │   ├── QuotaExceededException.java
+│   │   ├── PaymentException.java
+│   │   └── GlobalExceptionHandler.java
+│   │
+│   ├── mapper/                 ← MapStruct: UserMapper, EventMapper, ...
+│   │
+│   ├── repository/             ← Spring Data JPA
+│   │
+│   ├── scheduler/
+│   │   ├── ExpiredFileCleanupService.java   (đã có)
+│   │   └── ExpiredPaymentCleanupService.java (NEW — cancel pending payment quá 30 phút)
+│   │
+│   ├── security/
+│   │   ├── JwtTokenProvider.java
+│   │   ├── JwtAuthenticationFilter.java
+│   │   ├── GuestSessionFilter.java      ← NEW: đọc X-Session-ID
+│   │   ├── RateLimitFilter.java
+│   │   ├── CustomUserDetails.java
+│   │   ├── CustomAuthenticationEntryPoint.java
+│   │   └── SecurityConfig.java
+│   │
+│   ├── service/
+│   │   ├── AuthService.java + impl/
+│   │   ├── OAuth2Service.java + impl/
+│   │   ├── EventService.java + impl/
+│   │   ├── OccasionService.java + impl/
+│   │   ├── MediaService.java + impl/
+│   │   ├── R2StorageService.java + impl/
+│   │   ├── LiveshowService.java + impl/
+│   │   ├── PaymentService.java + impl/
+│   │   ├── CouponService.java + impl/
+│   │   ├── PlanService.java + impl/
+│   │   ├── QuotaService.java + impl/
+│   │   ├── SepayClient.java + impl/     ← HTTP client gọi Sepay
+│   │   ├── SseEmitterManager.java
+│   │   ├── MailService.java + impl/     (đã có)
+│   │   ├── JwtBlacklistService.java     (đã có)
+│   │   └── RateLimitService.java        (đã có)
+│   │
+│   ├── specification/          ← JPA Specifications cho dynamic filter
+│   └── util/
+│       └── SlugUtil.java       ← Vietnamese slugify
+│
+├── src/main/resources/
+│   ├── application.yml
+│   ├── application-local.yml.example     ← template, không commit thật
+│   ├── db/migration/
+│   │   ├── V1__create_users.sql
+│   │   ├── V2__create_events_occasions.sql
+│   │   ├── V3__create_media.sql
+│   │   ├── V4__create_plans_subscriptions.sql
+│   │   ├── V5__create_payments.sql
+│   │   ├── V6__create_coupons.sql
+│   │   ├── V7__create_indexes.sql
+│   │   └── V8__seed_plans.sql
+│   └── email-templates/        ← Verify email, password reset, payment receipt
+│
+└── src/test/java/com/example/joysnap/   ← Unit + integration tests
+```
+
+**File budget:** mỗi file Java ≤ 200 LOC. Vượt → tách. Service quá dài → tách theo concern (VD `EventService` + `EventQueryService`).
+
+---
+
+## 5. DATABASE SCHEMA
+
+> **Naming:** Table snake_case + plural. Column snake_case. FK `{table_singular}_id`. PK = UUID `gen_random_uuid()`.
+> **Migration:** Flyway forward-only. Sửa cột → migration mới, không edit migration cũ.
+> **Auditing:** `created_at`, `updated_at` TIMESTAMPTZ NOT NULL DEFAULT NOW(). JPA tự set qua `DateAuditing` base.
+
+### 5.1 `users`
+
+```sql
+CREATE TABLE users (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    email           VARCHAR(255) UNIQUE NOT NULL,
+    password_hash   VARCHAR(255),                    -- NULL nếu OAuth-only
+    full_name       VARCHAR(255) NOT NULL,
+    avatar_url      TEXT,
+    auth_provider   VARCHAR(20) NOT NULL DEFAULT 'email',  -- email | google
+    google_sub      VARCHAR(255) UNIQUE,             -- Google `sub` claim, NULL nếu chưa link
+    email_verified_at TIMESTAMPTZ,
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE refresh_tokens (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash  VARCHAR(255) UNIQUE NOT NULL,        -- BCrypt hash, không lưu plaintext
+    expires_at  TIMESTAMPTZ NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE password_reset_tokens (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash   VARCHAR(255) NOT NULL,               -- BCrypt hash của OTP 6 chữ số
+    expires_at  TIMESTAMPTZ NOT NULL,                -- 5 phút
+    used_at     TIMESTAMPTZ,                         -- consume marker
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+```
+
+> **Không có cột `plan` trong `users`** — plan là per-event. API tự derive "highest active plan" cho FE.
+> **Không có bảng `roles`** — chỉ 1 role (host). Guest không có user record. Removing `Role` entity is a cleanup task.
+
+### 5.2 `events` + `occasions`
+
+```sql
+CREATE TABLE events (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    host_id         UUID NOT NULL REFERENCES users(id),
+    title           VARCHAR(255) NOT NULL,
+    subtitle        VARCHAR(500),
+    slug            VARCHAR(255) UNIQUE NOT NULL,             -- URL-safe, có random suffix tránh collision
+    short_code      VARCHAR(20) UNIQUE NOT NULL,              -- QR resolve: /e/:short_code
+    event_type      VARCHAR(50) NOT NULL DEFAULT 'other',
+        -- default | wedding | birthday | party | conference |
+        -- corporate | travel | yearbook | other | custom
+    cover_image_url TEXT,
+    status          VARCHAR(20) NOT NULL DEFAULT 'active',    -- active | closed
+    starts_at       TIMESTAMPTZ,
+    location        VARCHAR(500),
+    is_public       BOOLEAN NOT NULL DEFAULT TRUE,
+    access_password VARCHAR(255),                              -- BCrypt hash nếu private
+    qr_scan_count   INTEGER NOT NULL DEFAULT 0,
+    settings        JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- settings JSONB shape:
+-- {
+--   "moderation_enabled": false,
+--   "is_auto_thank_you_enabled": true,
+--   "thank_you_message": null,
+--   "show_qr_on_liveshow": true,
+--   "hide_side_images_on_liveshow": false,
+--   "is_ticker_enabled": false,
+--   "ticker_texts": [],
+--   "liveshow_style": "bento",
+--   "album_backgrounds": [],
+--   "title_font_family": null,
+--   "join_button_text": null,
+--   "collect_guest_name": true,
+--   "allow_anonymous": false
+-- }
+
+CREATE TABLE occasions (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_id     UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    name         VARCHAR(255) NOT NULL,
+    is_default   BOOLEAN NOT NULL DEFAULT FALSE,
+    sort_order   INTEGER NOT NULL DEFAULT 0,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Mỗi event có đúng 1 occasion mặc định
+CREATE UNIQUE INDEX idx_occasions_one_default
+    ON occasions(event_id) WHERE is_default = TRUE;
+```
+
+### 5.3 `media`
+
+```sql
+CREATE TABLE media (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_id            UUID NOT NULL REFERENCES events(id),
+    occasion_id         UUID NOT NULL REFERENCES occasions(id),
+    type                VARCHAR(20) NOT NULL,             -- image | video | text
+    r2_key              TEXT,                              -- NULL với text
+    thumbnail_r2_key    TEXT,
+    mime_type           VARCHAR(100),
+    file_size_bytes     BIGINT,
+    width               INTEGER,
+    height              INTEGER,
+    duration_seconds    NUMERIC(10,2),
+    display_name        VARCHAR(255),                     -- tên người gửi
+    content             TEXT,                              -- text post hoặc caption
+    bg_style            VARCHAR(50),                       -- text post background key
+    moderation_status   VARCHAR(20) NOT NULL DEFAULT 'approved',  -- pending | approved | rejected
+    guest_session_id    VARCHAR(100),                     -- X-Session-ID khi guest upload
+    uploader_user_id    UUID REFERENCES users(id),        -- NULL nếu guest
+    client_upload_id    VARCHAR(100),                     -- idempotency cho confirm
+    upload_status       VARCHAR(20) NOT NULL DEFAULT 'pending', -- pending | active | deleted
+    uploaded_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    deleted_at          TIMESTAMPTZ
+);
+
+-- Idempotency: 1 client_upload_id chỉ tạo 1 media row trong cùng event
+CREATE UNIQUE INDEX idx_media_client_upload_idem
+    ON media(event_id, client_upload_id)
+    WHERE client_upload_id IS NOT NULL;
+```
+
+API trả `r2_url` (derived: `${R2_PUBLIC_BASE_URL}/${r2_key}`), không expose `r2_key` raw.
+
+### 5.4 `plans` + `event_subscriptions`
+
+```sql
+CREATE TABLE plans (
+    id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    slug                  VARCHAR(50) UNIQUE NOT NULL,
+        -- trial | memory | special_day | moment
+    name_vn               VARCHAR(100) NOT NULL,
+        -- Dùng Thử | Kỷ Niệm | Ngày Đáng Nhớ | Trọn Khoảnh Khắc
+    price_vnd             INTEGER NOT NULL,                  -- 0 / 199000 / 349000 / 699000
+    max_photos            INTEGER NOT NULL,                  -- 50 / 500 / 2000 / 5000
+    max_videos            INTEGER NOT NULL,                  -- 0 / 5 / 20 / 60
+    max_occasions         INTEGER NOT NULL,                  -- 1 / 1 / unlimited (=999) / unlimited
+    retention_months      INTEGER,                            -- NULL = lifetime; trial=1 month
+    allow_liveshow        BOOLEAN NOT NULL DEFAULT FALSE,
+    allow_moderation      BOOLEAN NOT NULL DEFAULT FALSE,
+    allow_export          BOOLEAN NOT NULL DEFAULT FALSE,
+    allow_branding_removal BOOLEAN NOT NULL DEFAULT FALSE,
+    allow_co_host         BOOLEAN NOT NULL DEFAULT FALSE,
+    sort_order            INTEGER NOT NULL DEFAULT 0,
+    is_active             BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Mỗi event có 0..1 active subscription. Trial = không cần row (default state).
+CREATE TABLE event_subscriptions (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_id      UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    plan_id       UUID NOT NULL REFERENCES plans(id),
+    payment_id    UUID REFERENCES payments(id),
+    status        VARCHAR(20) NOT NULL DEFAULT 'pending',
+        -- pending | active | expired | cancelled
+    activated_at  TIMESTAMPTZ,
+    expires_at    TIMESTAMPTZ,                                 -- NULL = lifetime
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX idx_event_subscription_one_active
+    ON event_subscriptions(event_id) WHERE status = 'active';
+```
+
+**Plan seed (V8__seed_plans.sql):**
+
+| slug | name_vn | price_vnd | max_photos | max_videos | max_occasions | retention_months | liveshow | moderation | export | branding | co_host |
+|---|---|---:|---:|---:|---:|---:|---|---|---|---|---|
+| `trial` | Dùng Thử | 0 | 50 | 0 | 1 | 1 | ✗ | ✗ | ✗ | ✗ | ✗ |
+| `memory` | Kỷ Niệm | 199,000 | 500 | 5 | 1 | NULL | basic | ✗ | ✓ | ✗ | ✗ |
+| `special_day` | Ngày Đáng Nhớ | 349,000 | 2,000 | 20 | 999 | NULL | ✓ | ✓ | ✓ | ✓ | optional |
+| `moment` | Trọn Khoảnh Khắc | 699,000 | 5,000 | 60 | 999 | NULL | advanced | advanced | high-q | ✓ | ✓ |
+
+### 5.5 `payments` + `coupons`
+
+```sql
+CREATE TABLE payments (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id             UUID NOT NULL REFERENCES users(id),
+    event_id            UUID NOT NULL REFERENCES events(id),
+    plan_id             UUID NOT NULL REFERENCES plans(id),
+    amount_vnd          INTEGER NOT NULL,                     -- giá gốc plan
+    discount_amount_vnd INTEGER NOT NULL DEFAULT 0,
+    final_amount_vnd    INTEGER NOT NULL,                     -- amount - discount
+    coupon_id           UUID REFERENCES coupons(id),
+    status              VARCHAR(20) NOT NULL DEFAULT 'pending',
+        -- pending | paid | failed | expired | cancelled
+    sepay_order_id      VARCHAR(100) UNIQUE NOT NULL,         -- mã đơn FE sinh, dùng làm "transfer description"
+    sepay_qr_url        TEXT,                                 -- URL ảnh QR Sepay trả về
+    sepay_transaction_id VARCHAR(100),                        -- ID giao dịch khi webhook về
+    paid_at             TIMESTAMPTZ,
+    expires_at          TIMESTAMPTZ NOT NULL,                 -- pending hết hạn sau 30 phút
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE coupons (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    code                VARCHAR(50) UNIQUE NOT NULL,
+    discount_type       VARCHAR(20) NOT NULL,                 -- percent | fixed
+    discount_value      INTEGER NOT NULL,                     -- 10 (%) hoặc 50000 (VND)
+    min_order_vnd       INTEGER NOT NULL DEFAULT 0,
+    applicable_plan_id  UUID REFERENCES plans(id),            -- NULL = áp dụng mọi plan
+    max_uses            INTEGER,                              -- NULL = không giới hạn
+    used_count          INTEGER NOT NULL DEFAULT 0,
+    expires_at          TIMESTAMPTZ,
+    is_active           BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Một user không được dùng cùng coupon 2 lần
+CREATE TABLE coupon_redemptions (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    coupon_id   UUID NOT NULL REFERENCES coupons(id),
+    user_id     UUID NOT NULL REFERENCES users(id),
+    payment_id  UUID NOT NULL REFERENCES payments(id),
+    redeemed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (coupon_id, user_id)
+);
+```
+
+### 5.6 Indexes
+
+```sql
+CREATE INDEX idx_events_host_id ON events(host_id);
+CREATE INDEX idx_events_short_code ON events(short_code);
+CREATE INDEX idx_occasions_event_id ON occasions(event_id);
+CREATE INDEX idx_media_occasion ON media(occasion_id, moderation_status, uploaded_at DESC);
+CREATE INDEX idx_media_event ON media(event_id, moderation_status, uploaded_at DESC);
+CREATE INDEX idx_payments_user ON payments(user_id);
+CREATE INDEX idx_payments_sepay_order ON payments(sepay_order_id);
+CREATE INDEX idx_payments_pending_expires ON payments(status, expires_at) WHERE status = 'pending';
+CREATE INDEX idx_event_subscriptions_event ON event_subscriptions(event_id);
+```
+
+---
+
+## 6. API ENDPOINTS
+
+> Base: `/api` · Response chuẩn: `ApiResponse<T>` (xem section 16)
+
+### 6.1 Auth (public + protected)
+
+```
+POST   /api/auth/register             { email, password, full_name }
+POST   /api/auth/login                { email, password }
+POST   /api/auth/logout               (auth)
+POST   /api/auth/refresh              (refresh token in body or cookie)
+POST   /api/auth/verify-email         { token }
+POST   /api/auth/forgot-password      { email }
+POST   /api/auth/verify-reset-code    { email, code }
+POST   /api/auth/reset-password       { token, new_password }
+POST   /api/auth/change-password      (auth) { old_password, new_password }
+GET    /api/auth/current              (auth)
+GET    /api/auth/oauth2/google        redirect tới Google consent
+GET    /api/auth/oauth2/google/callback  ?code=...  → redirect FE /auth/callback#access_token=...
+```
+
+### 6.2 Events (auth = host)
+
+```
+GET    /api/events                                  list events of current host
+POST   /api/events                                  create event (auto-create default occasion + trial subscription)
+GET    /api/events/:id                              get event detail
+PATCH  /api/events/:id                              partial update (deep-merge settings JSONB)
+DELETE /api/events/:id                              soft delete
+GET    /api/events/:id/permissions                  return EventPermissions (plan + quotas)
+GET    /api/events/:id/stats                        return EventStats
+GET    /api/events/:id/qr                           return { short_code, full_url, qr_image_url, scan_count }
+GET    /api/e/:short_code                           PUBLIC — resolve short code to event
+```
+
+### 6.3 Occasions
+
+```
+GET    /api/events/:id/occasions                    PUBLIC
+POST   /api/events/:id/occasions                    auth — create
+PATCH  /api/occasions/:id                           auth
+DELETE /api/occasions/:id                           auth (cannot delete default)
+GET    /api/occasions/:id/media                     PUBLIC — paginated
+```
+
+### 6.4 Media
+
+```
+POST   /api/occasions/:id/upload/presign   PUBLIC + X-Session-ID
+                                            { filename, mime_type, file_size_bytes, client_upload_id }
+                                            → { media_id, presigned_url, expires_at, required_headers }
+POST   /api/occasions/:id/upload/confirm   PUBLIC + X-Session-ID
+                                            { client_upload_id, display_name?, content?, bg_style? }
+                                            → { media: MediaResponse }
+GET    /api/events/:eventId/media          ?page&per_page&occasion_id&moderation_status  PUBLIC for approved
+PATCH  /api/media/:id/approve              auth (host only)
+PATCH  /api/media/:id/reject               auth { reason? }
+DELETE /api/media/:id                      auth
+```
+
+Text post: `POST /api/occasions/:id/upload/confirm` với `client_upload_id` MỚI (chưa qua presign), `display_name`, `content`, `bg_style` → BE tạo `media` row với `type=text`, không cần R2.
+
+### 6.5 Liveshow
+
+```
+GET    /api/e/:eventId/liveshow                PUBLIC — get liveshow snapshot data
+GET    /api/e/:eventId/liveshow/media/stream   PUBLIC — SSE stream (text/event-stream)
+```
+
+### 6.6 Payment + Coupon
+
+```
+GET    /api/plans                                  PUBLIC — list 4 plans
+POST   /api/payments                  auth — { event_id, plan_slug, coupon_code? }
+                                            → { payment_id, sepay_order_id, qr_image_url, amount_vnd, final_amount_vnd, expires_at }
+GET    /api/payments/:id                          auth — poll status
+GET    /api/payments/history                       auth
+POST   /api/coupons/validate          auth — { code, plan_slug } → { discount_amount_vnd, final_amount_vnd } (preview)
+POST   /api/webhooks/sepay                        PUBLIC + signature verify — Sepay gửi vào khi có giao dịch
+```
+
+---
+
+## 7. PLAN & QUOTA SYSTEM
+
+### 7.1 Plan resolution
+
+```
+Event không có active EventSubscription   →   plan = trial
+Event có active EventSubscription          →   plan = subscription.plan
+Subscription expired (expires_at < now)    →   downgrade về trial
+```
+
+`PlanService.getEffectivePlan(eventId)` trả về `Plan` entity. Cache Redis key `plan:event:{eventId}` TTL 60s.
+
+### 7.2 Quota enforcement — atomic
+
+**Tất cả check quota dùng `SELECT … FOR UPDATE` trong transaction** để tránh race condition khi nhiều guest upload đồng thời.
+
+```java
+@Transactional
+public void checkAndReservePhotoQuota(UUID eventId) {
+    Event event = eventRepository.findByIdForUpdate(eventId);   // SELECT FOR UPDATE
+    Plan plan = planService.getEffectivePlan(eventId);
+    long currentPhotos = mediaRepository.countActivePhotos(eventId);
+    if (currentPhotos >= plan.getMaxPhotos()) {
+        throw new QuotaExceededException("photos", currentPhotos, plan.getMaxPhotos(), true);
+        // text_still_allowed = true vì text không tính vào quota
+    }
+}
+```
+
+Tương tự cho video. Text post không count.
+
+### 7.3 EventPermissions response (FE feature gating)
+
+`GET /api/events/:id/permissions` → derive từ Plan của event:
+
+```json
+{
+  "plan_name": "special_day",
+  "plan_name_vn": "Ngày Đáng Nhớ",
+  "permissions": {
+    "allow_liveshow": true,
+    "allow_moderation": true,
+    "allow_export": true,
+    "allow_branding_removal": true,
+    "allow_co_host": false,
+    "max_photos": 2000,
+    "photos_used": 142,
+    "max_videos": 20,
+    "videos_used": 3,
+    "max_occasions": 999,
+    "occasions_used": 4,
+    "storage_used_bytes": 524288000,
+    "retention_months": null
+  }
+}
+```
+
+---
+
+## 8. AUTH MODULE
+
+### 8.1 JWT strategy
+
+- Access token: 15 phút, HS256
+- Refresh token: 30 ngày, lưu BCrypt hash trong `refresh_tokens` table
+- Rotate refresh mỗi lần dùng (cũ revoked, mới phát hành)
+- Logout: thêm access token's `jti` vào Redis blacklist tới `exp`, xóa refresh_tokens row
+- `JwtAuthenticationFilter`: validate Bearer → load `CustomUserDetails` → set `SecurityContext`
+
+### 8.2 Email auth
+
+- Register: validate email format + password strength (≥8 chars, có chữ + số) → BCrypt hash (strength 10) → send verify email (Resend, async)
+- Verify: token = JWT có claim `purpose=email_verify`, TTL 24h → set `email_verified_at`
+- Forgot password: send OTP 6 số qua email, TTL 5 phút, BCrypt hash trong `password_reset_tokens`, dùng 1 lần (mark `used_at`)
+- Login không block khi `email_verified_at = NULL` (soft) — FE hiện banner cảnh báo
+
+### 8.3 Google OAuth2
+
+Flow Authorization Code:
+
+```
+1. FE redirect tới GET /api/auth/oauth2/google
+   → BE redirect tới https://accounts.google.com/o/oauth2/v2/auth?
+        client_id=...&redirect_uri=https://api.memoraize.vn/api/auth/oauth2/google/callback&
+        scope=email profile&response_type=code&state=<csrf>
+
+2. User consent → Google redirect về callback với ?code=...
+
+3. BE: exchange code → access_token + id_token → verify id_token signature
+   → extract { sub, email, name, picture }
+
+4. BE: tìm user theo google_sub HOẶC email
+   - Nếu có user với cùng email + auth_provider=email → link (set google_sub)
+   - Nếu chưa có → tạo user mới với auth_provider=google, password_hash=NULL
+   - Set email_verified_at = NOW() (Google đã verify)
+
+5. BE phát hành JWT access + refresh → redirect về
+   ${APP_PUBLIC_URL}/auth/callback#access_token=...&refresh_token=...
+```
+
+Spring Security OAuth2 client tự handle phần lớn — chỉ cần `SuccessHandler` custom để phát hành JWT thay vì session.
+
+---
+
+## 9. EVENT & OCCASION MODULE
+
+### 9.1 Tạo event — tự sinh defaults
+
+```java
+@Transactional
+public EventResponse createEvent(CreateEventRequest req, UUID hostId) {
+    // 1. Tạo event với defaults từ event_type
+    Event event = Event.builder()
+        .hostId(hostId)
+        .title(req.getTitle())
+        .eventType(req.getEventType() != null ? req.getEventType() : "other")
+        .startsAt(req.getStartsAt())
+        .coverImageUrl(req.getCoverImageUrl())
+        .status("active")
+        .isPublic(req.getIsPublic() != null ? req.getIsPublic() : true)
+        .settings(buildDefaultSettings(req))
+        .slug(slugUtil.generateUniqueSlug(req.getTitle()))
+        .shortCode(generateShortCode())   // 8 ký tự alphanumeric
+        .build();
+    event = eventRepository.save(event);
+
+    // 2. Tạo default occasion
+    Occasion defaultOccasion = Occasion.builder()
+        .eventId(event.getId())
+        .name(req.getDefaultOccasionName() != null ? req.getDefaultOccasionName() : "Tất cả")
+        .isDefault(true)
+        .sortOrder(0)
+        .build();
+    occasionRepository.save(defaultOccasion);
+
+    // 3. KHÔNG tạo subscription — event mặc định là trial cho tới khi user thanh toán
+
+    return eventMapper.toResponse(event);
+}
+```
+
+### 9.2 Slug + short_code
+
+- **Slug** (URL nhân văn): slugify Vietnamese (`đám cưới` → `dam-cuoi`) + 5 chars random suffix tránh collision. Stored.
+- **Short code** (QR target): 8 ký tự alphanumeric, base32 random. Tách riêng vì slug có thể đổi nếu host rename event.
+
+### 9.3 Private event
+
+`is_public=false` + `access_password` (BCrypt). FE gửi `X-Event-Password` header khi GET `/api/e/:short_code` → BE compare hash.
+
+---
+
+## 10. MEDIA MODULE
+
+### 10.1 Upload flow (presign + confirm)
+
+**Step 1 — Presign:**
+
+```
+POST /api/occasions/:occasionId/upload/presign
+Headers: X-Session-ID: <uuid>
+Body: { filename, mime_type, file_size_bytes, client_upload_id }
+
+1. Validate: mime_type whitelist (image/jpeg, image/png, image/webp, video/mp4, video/quicktime)
+              file_size_bytes ≤ max (image 25MB, video 200MB)
+2. Check quota theo plan (atomic FOR UPDATE)
+3. Generate R2 key: events/{eventId}/originals/{mediaId}.{ext}
+4. Tạo media row (upload_status=pending, moderation_status=approved nếu plan.allow_moderation=false,
+                                              moderation_status=pending nếu allow_moderation=true)
+5. Generate presigned PUT URL (R2, 15 min expire, with required headers)
+6. Return: { media_id, presigned_url, expires_at, required_headers: { "Content-Type": mime_type } }
+```
+
+**Step 2 — Client uploads thẳng lên R2** với `presigned_url`.
+
+**Step 3 — Confirm:**
+
+```
+POST /api/occasions/:occasionId/upload/confirm
+Headers: X-Session-ID: <uuid>
+Body: { client_upload_id, display_name?, content?, bg_style? }
+
+1. Tìm media row theo (event_id, client_upload_id) — idempotent: nếu đã confirmed, trả về row hiện tại
+2. HEAD R2 object để verify file đã upload
+3. Update media: upload_status=active, display_name, content (caption)
+4. Atomic update event counters (qua trigger hoặc denorm column)
+5. Push SSE event "media.added" tới liveshow subscribers (nếu moderation=approved)
+6. Async: generate thumbnail (background job qua Redis queue)
+7. Return: MediaResponse
+```
+
+### 10.2 Text post
+
+Không qua presign. POST trực tiếp `/upload/confirm` với `client_upload_id` mới + `content` + `bg_style`. BE tạo media row với `type=text`, `r2_key=NULL`. Text không count vào quota.
+
+### 10.3 Moderation
+
+Khi `event.settings.moderation_enabled=true` HOẶC `plan.allow_moderation=true`:
+- Media mới có `moderation_status=pending`
+- Không hiển thị trong gallery PUBLIC list, không push SSE
+- Host duyệt qua `PATCH /api/media/:id/approve` hoặc `/reject`
+- Khi approved → push SSE "media.added" (lần đầu)
+
+---
+
+## 11. LIVESHOW MODULE (SSE)
+
+### 11.1 SseEmitterManager — single-instance, in-memory
+
+```java
+private final Map<UUID, List<SseEmitter>> emitters = new ConcurrentHashMap<>();
+
+public SseEmitter subscribe(UUID eventId) {
+    SseEmitter emitter = new SseEmitter(0L);  // no timeout
+    emitters.computeIfAbsent(eventId, k -> new CopyOnWriteArrayList<>()).add(emitter);
+    emitter.onCompletion(() -> remove(eventId, emitter));
+    emitter.onTimeout(()   -> remove(eventId, emitter));
+    emitter.onError(e      -> remove(eventId, emitter));
+    return emitter;
+}
+
+public void push(UUID eventId, String eventName, Object data) {
+    var list = emitters.get(eventId);
+    if (list == null) return;
+    var sseEvent = SseEmitter.event().name(eventName).data(data);
+    list.removeIf(em -> { try { em.send(sseEvent); return false; } catch (Exception e) { return true; } });
+}
+```
+
+### 11.2 Events emitted
+
+- `media.added` — media mới (đã approved nếu có moderation)
+- `media.approved` — khi host duyệt
+- `media.deleted` — khi host xóa
+- `heartbeat` — mỗi 25s để giữ connection (cloudflare proxy thường timeout 60s)
+
+### 11.3 Multi-instance roadmap
+
+v1: single-instance. Nếu scale → bridge Redis Pub/Sub: server A push event → publish vào channel `liveshow:{eventId}` → server B subscribe nhận và push tới emitters của mình.
+
+---
+
+## 12. PAYMENT MODULE — Sepay + VietQR
+
+### 12.1 Pattern Sepay
+
+Sepay là service trung gian: BE generate VietQR string → user scan QR bằng app banking → chuyển tiền với "transfer description" chứa mã đơn → Sepay polling tài khoản ngân hàng → khi phát hiện giao dịch khớp mã đơn → Sepay gọi webhook về BE.
+
+Chi tiết: `docs/payment-sepay-vietqr-spec.md`.
+
+### 12.2 Tạo payment
+
+```
+POST /api/payments
+Auth required
+Body: { event_id, plan_slug, coupon_code? }
+
+1. Validate: user là host của event, plan tồn tại, event chưa có active subscription cho plan này
+2. Tính giá: base = plan.price_vnd
+            nếu coupon_code: validate + tính discount
+3. Tạo Payment row:
+   - sepay_order_id = "MEMO" + base36(timestamp) + base36(random)   (≤25 chars, unique)
+   - status=pending, expires_at=now+30min
+4. Gọi Sepay API tạo QR (hoặc tự build VietQR string theo NAPAS spec):
+   - bank_bin, bank_account, amount=final_amount_vnd, addInfo=sepay_order_id
+5. Lưu sepay_qr_url
+6. Return: { payment_id, sepay_order_id, qr_image_url, final_amount_vnd, expires_at }
+```
+
+### 12.3 Webhook Sepay → kích hoạt subscription
+
+```
+POST /api/webhooks/sepay
+Headers: Authorization: Bearer <SEPAY_WEBHOOK_SECRET>   (Sepay gửi token này)
+Body: { id, transferAmount, content, transferDate, transactionId, ... }   (xem Sepay docs)
+
+1. Verify Authorization header == SEPAY_WEBHOOK_SECRET
+2. Parse content → extract sepay_order_id (substring match)
+3. Tìm Payment theo sepay_order_id
+4. Idempotency check: nếu payment.status=paid → return 200 OK (đã xử lý)
+5. Verify amount: transferAmount == final_amount_vnd (tolerance 0)
+6. @Transactional:
+   a. Update payment: status=paid, paid_at=NOW(), sepay_transaction_id
+   b. Tạo EventSubscription: status=active, activated_at=NOW(), expires_at=NULL (lifetime)
+   c. Mark event subscription cũ (nếu có) thành expired
+   d. Increment coupon.used_count (nếu có)
+   e. Tạo coupon_redemptions row (nếu có)
+7. Push SSE "subscription.activated" (optional, để FE tự refresh)
+8. Send receipt email async
+9. Return 200 OK
+```
+
+### 12.4 Pending payment cleanup
+
+Scheduler chạy mỗi 5 phút: tìm payment `status=pending AND expires_at < NOW()` → set `status=expired`.
+
+---
+
+## 13. COUPON MODULE
+
+### 13.1 Validate coupon
+
+```
+POST /api/coupons/validate
+Auth required
+Body: { code, plan_slug }
+
+1. Tìm coupon (UPPER trim), is_active=true
+2. Check expires_at, used_count < max_uses
+3. Check applicable_plan_id (nếu set, phải khớp plan_slug)
+4. Check coupon_redemptions: user chưa dùng coupon này
+5. Tính discount:
+   - percent: floor(plan.price_vnd * discount_value / 100)
+   - fixed: discount_value
+   - clamp: discount ≤ plan.price_vnd
+6. Return: { discount_amount_vnd, final_amount_vnd, plan_price_vnd, coupon_id }
+```
+
+### 13.2 Apply trong Payment creation
+
+Khi tạo payment với `coupon_code`: gọi `couponService.validate()` rồi đính kèm `coupon_id` vào Payment row. **Chỉ tăng `used_count` + insert `coupon_redemptions` khi webhook xác nhận `paid`** — tránh trừ quota cho payment chưa bao giờ trả tiền.
+
+---
+
+## 14. REDIS — CACHE & QUEUE
+
+### 14.1 Cache (Spring Cache abstraction)
+
+| Cache | Key pattern | TTL | Invalidate khi |
+|---|---|---:|---|
+| `event` | `event:{id}` | 60s | event update/delete |
+| `event:short_code` | `event:sc:{code}` | 5 min | event delete |
+| `permissions` | `event:perm:{id}` | 30s | subscription activated, media count change |
+| `plan:effective` | `event:plan:{id}` | 60s | subscription change |
+| `jwt:blacklist` | `jwt:bl:{jti}` | tới `exp` | logout |
+| `ratelimit` | `rl:{userId}:{endpoint}` | window | tự expire |
+
+### 14.2 Simple queue (Redis List)
+
+Background jobs đơn giản dùng Redis list, không cần Quartz/RabbitMQ ở v1:
+
+```
+queue:thumbnails              ← generate thumbnail cho media_id
+queue:emails                  ← send transactional email
+queue:sse_broadcast           ← (nếu multi-instance) push SSE qua Redis Pub/Sub
+```
+
+Worker dùng `@Scheduled(fixedDelay=1000)` poll `RPOPLPUSH` (atomic). Job thất bại → push vào `queue:thumbnails:dead` để inspect.
+
+---
+
+## 15. SECURITY
+
+| Vector | Bảo vệ |
+|---|---|
+| SQL injection | JPA prepared statements + Bean Validation |
+| XSS | FE chịu trách nhiệm escape; BE không render HTML |
+| CSRF | Disabled (stateless JWT, không dùng cookie session) |
+| Brute force login | Bucket4j rate limit: `POST /api/auth/login` 5 req/min/IP |
+| Brute force OTP | Bucket4j: `POST /api/auth/verify-reset-code` 5 req/5min/email |
+| Upload abuse | Rate limit `/upload/presign` 20 req/min/session, MIME whitelist, size limit |
+| JWT theft | Short access TTL (15min) + Redis blacklist on logout |
+| Refresh token theft | Hash trong DB, rotate mỗi lần dùng |
+| Password storage | BCrypt strength 10 |
+| Private event password | BCrypt, không log |
+| Sepay webhook spoof | Verify `Authorization` Bearer = `SEPAY_WEBHOOK_SECRET` constant-time compare |
+| CORS | Whitelist origins (env), Spring CORS config |
+| Sensitive data | Log không chứa password/token/email (mask) |
+
+`spring.jpa.hibernate.ddl-auto`:
+- Local/dev: `validate` (Flyway authoritative)
+- Production: `validate`
+
+---
+
+## 16. ERROR HANDLING
+
+### 16.1 ApiResponse envelope
+
+```json
+{
+  "success": true,
+  "code": 200,
+  "message": "OK",
+  "data": { ... },
+  "timestamp": "2026-05-16T10:30:00Z"
+}
+
+{
+  "success": false,
+  "code": 403,
+  "error": "QUOTA_EXCEEDED",
+  "message": "Sự kiện đã đạt giới hạn 2000 ảnh",
+  "details": { "photos_used": 2000, "photos_max": 2000, "text_still_allowed": true },
+  "timestamp": "2026-05-16T10:30:00Z"
+}
+```
+
+### 16.2 Error codes (tối thiểu v1)
+
+```
+Generic
+  VALIDATION_ERROR         400  Bean Validation fails
+  UNAUTHORIZED             401  Missing/invalid JWT
+  FORBIDDEN                403  Authenticated but not allowed
+  NOT_FOUND                404  Resource not found
+  CONFLICT                 409  Email duplicate, slug collision
+  RATE_LIMITED             429  Bucket4j rejected
+  INTERNAL_ERROR           500  Unhandled
+
+Auth
+  AUTH_INVALID_CREDENTIALS 401
+  AUTH_TOKEN_EXPIRED       401
+  AUTH_EMAIL_NOT_VERIFIED  403 (cho action sensitive ở v2; v1 soft)
+  AUTH_OTP_INVALID         400
+  AUTH_OTP_EXPIRED         400
+
+Event / Media
+  EVENT_PRIVATE_PASSWORD_REQUIRED  401
+  EVENT_PRIVATE_WRONG_PASSWORD     403
+  EVENT_CLOSED                     403  Event status=closed
+  QUOTA_EXCEEDED                   403  details: { photos_used, photos_max, text_still_allowed }
+  UPLOAD_NOT_VERIFIED              409  Confirm gọi nhưng file chưa lên R2
+
+Payment
+  PAYMENT_INVALID_PLAN             400
+  PAYMENT_INVALID_AMOUNT           400
+  PAYMENT_DUPLICATE_SUBSCRIPTION   409  Event đã có active sub cho plan này
+  PAYMENT_EXPIRED                  410  pending payment hết hạn
+  PAYMENT_GATEWAY_ERROR            502  Sepay API lỗi
+
+Coupon
+  COUPON_NOT_FOUND                 404
+  COUPON_EXPIRED                   410
+  COUPON_USAGE_EXCEEDED            403
+  COUPON_ALREADY_USED              409  user đã dùng
+  COUPON_NOT_APPLICABLE_TO_PLAN    400
+```
+
+### 16.3 GlobalExceptionHandler
+
+`@RestControllerAdvice` map `AppException` → `ApiResponse` với HTTP status từ exception. `MethodArgumentNotValidException` → collect field errors thành map.
+
+---
+
+## 17. THỨ TỰ BUILD (PHASES)
+
+> Plan implementation chi tiết sẽ tạo ở `plans/` khi user yêu cầu code. Đây là roadmap reference.
+
+### Phase 1 — Foundation (cleanup current BE)
+- [ ] Refactor `User` entity: bỏ `username`, `Role` FK, dùng `email` làm login. Thêm `auth_provider`, `google_sub`, `email_verified_at`.
+- [ ] Refactor `Event` entity sang shape mới (title/subtitle/slug/short_code/cover_image_url/status/starts_at/location/is_public/access_password/settings JSONB/qr_scan_count). Bỏ `name/eventDate/address/creatorId/thanksMessage/font/joinButtonText/isRequiredApproval`.
+- [ ] Refactor `EventAlbum` → `Occasion` entity.
+- [ ] Refactor `MediaFile` → `Media` entity với shape mới + polymorphic entityType bỏ.
+- [ ] Thêm Flyway. Migration V1-V8. Schema validate.
+- [ ] Đổi tất cả `@RequestMapping("/api/v1/...")` → `/api/...`.
+- [ ] Update SecurityConfig public routes theo URL mới.
+
+### Phase 2 — Auth
+- [ ] AuthService: login by email (không username), register, refresh rotation, logout blacklist.
+- [ ] Email verify flow + Resend integration.
+- [ ] Forgot password OTP flow.
+- [ ] Google OAuth2 client config + callback handler phát hành JWT.
+
+### Phase 3 — Event + Occasion
+- [ ] EventService CRUD đầy đủ. Auto-create default occasion. Generate slug + short_code.
+- [ ] OccasionService CRUD. Constraint chỉ 1 default per event.
+- [ ] GET `/api/e/:short_code` resolver (cache Redis).
+- [ ] `EventPermissions` endpoint (derive từ plan).
+
+### Phase 4 — Media (presign + confirm + moderation)
+- [ ] R2StorageService presigned PUT + HEAD verify.
+- [ ] MediaService presign (atomic quota check) + confirm (idempotency).
+- [ ] Text post path.
+- [ ] Approve/reject endpoints (PATCH).
+- [ ] Thumbnail async generation (Redis queue).
+
+### Phase 5 — Liveshow SSE
+- [ ] SseEmitterManager.
+- [ ] LiveshowController stream endpoint.
+- [ ] Push events từ MediaService.
+
+### Phase 6 — Payment + Coupon
+- [ ] PlanService seed 4 plans.
+- [ ] CouponService validate.
+- [ ] PaymentService create + Sepay client.
+- [ ] SepayWebhookController + idempotent activation.
+- [ ] Expired payment cleanup scheduler.
+
+### Phase 7 — Polish + Deploy
+- [ ] Swagger docs đầy đủ.
+- [ ] Rate limiting per endpoint.
+- [ ] Logging + MDC request ID.
+- [ ] Docker + docker-compose (BE + Postgres + Redis).
+- [ ] CORS production config.
+- [ ] Integration tests (Testcontainers).
+
+### Phase 8 (defer to v2)
+- [ ] Export ZIP/PDF jobs.
+- [ ] Co-host (sharing).
+- [ ] Original-quality archive add-on.
+- [ ] Multi-instance SSE via Redis Pub/Sub.
+
+---
+
+> **Khi làm việc với Claude Code/Codex:**
+> - Build theo Entity → Migration → Repository → Service → Controller → Test.
+> - `@Transactional` ở Service method, `readOnly=true` cho query.
+> - QuotaService dùng `SELECT FOR UPDATE`.
+> - Webhook handler PHẢI idempotent — luôn check `status=paid` trước khi xử lý.
+> - Mọi endpoint public test với case event=private, event=closed, quota=exceeded.
+> - Không tạo file >200 LOC. Vượt thì tách.

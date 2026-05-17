@@ -1,0 +1,72 @@
+import React from 'react';
+import { Link } from 'react-router-dom';
+import { Button } from '../../../components/ui/Button';
+import { Input } from '../../../components/ui/Input';
+import { useLogin } from '../../../hooks/api/useAuth';
+
+export default function Login() {
+  const loginMutation = useLogin();
+  const [email, setEmail] = React.useState('demo@memoraize.vn');
+  const [password, setPassword] = React.useState('password123');
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    loginMutation.mutate({ email, password });
+  };
+
+  return (
+    <div className="min-h-screen bg-bg-page flex items-center justify-center p-4">
+      <div className="w-full max-w-md bg-white rounded-[32px] shadow-xl border border-stone-100 p-8 md:p-10">
+        <div className="text-center mb-10">
+          <Link to="/" className="inline-flex items-center gap-2 mb-6">
+            <div className="w-10 h-10 bg-primary rounded-xl flex items-center justify-center shadow-lg shadow-primary/20">
+              <span className="text-white font-bold text-2xl">M</span>
+            </div>
+            <span className="font-bold text-2xl text-primary tracking-tight">Memoraize</span>
+          </Link>
+          <h1 className="text-2xl font-bold text-text-dark">Chào mừng trở lại!</h1>
+          <p className="text-text-medium mt-2">Đăng nhập để quản lý các sự kiện của bạn</p>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-6">
+          <Input 
+            label="Email" 
+            type="email" 
+            placeholder="name@example.com" 
+            required 
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+          <div className="space-y-1">
+            <Input 
+              label="Mật khẩu" 
+              type="password" 
+              placeholder="••••••••" 
+              required 
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <div className="text-right">
+              <button type="button" className="text-sm font-semibold text-primary hover:underline">
+                Quên mật khẩu?
+              </button>
+            </div>
+          </div>
+
+          <Button type="submit" className="w-full h-14 text-lg" isLoading={loginMutation.isPending}>
+            Đăng nhập
+          </Button>
+        </form>
+
+        <div className="mt-8 pt-8 border-t border-stone-100 text-center">
+          <p className="text-text-medium">
+            Chưa có tài khoản?{' '}
+            <Link to="/register" className="font-bold text-primary hover:underline">
+              Đăng ký ngay
+            </Link>
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}

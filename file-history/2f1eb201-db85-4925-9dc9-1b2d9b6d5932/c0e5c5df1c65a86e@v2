@@ -1,0 +1,285 @@
+# Project Roadmap - Memoraize Full-Stack
+
+**Last Updated:** 2026-05-16
+**Current state:** Frontend feature-complete (mock fallback). Backend ~35% (auth/user/media presign done; Event/Occasion/Payment/SSE/OAuth/Coupon pending). BE spec audit & rewrite done 2026-05-16.
+
+**Key architectural decisions (2026-05-16):**
+- URL prefix `/api/...` (no `/v1/`)
+- Plan: per-event one-time, 4 tiers (`trial / memory / special_day / moment`)
+- Payment: Sepay + VietQR (replaces MoMo/VNPay in older docs)
+- Auth: Email + Google OAuth
+- Coupon: in v1 scope
+- Admin app: NOT in v1 (config via Flyway)
+
+## Current Baseline
+
+Implemented in this repo:
+
+- Vite/React SPA with React Router routes.
+- Public marketing, auth, pricing, blog, and guest event routes.
+- Protected dashboard, event creation, event detail, event setup, and liveshow routes.
+- Auth guard using Zustand.
+- React Query hooks for events, media, export, live media, and auth flows.
+- Axios API client with token and guest-session headers.
+- Mock REST interceptor and mock event/media data.
+- Event detail tabs: overview, photos, settings.
+
+Not implemented in this repo:
+
+- Backend server.
+- Database migrations/runtime.
+- `guest.api.ts`.
+- `useGuests` hook.
+- Automated test/e2e scripts.
+- Real backend integration still waits on backend Event CRUD/Occasions/SSE readiness.
+
+## Phase 1 - Frontend Foundation
+
+**Status:** complete
+
+- Feature-first source structure.
+- Shared UI and layout components.
+- Public and protected routing.
+- Auth pages and persisted auth store.
+- Event host and guest page structure.
+- Mock data and mock interceptor.
+- Centralized endpoint constants.
+
+## Phase 2 - Mocked Product Flow
+
+**Status:** current baseline
+
+- Event list/detail/create/update/delete hooks.
+- Media list, upload, delete, approve, and reject hooks.
+- Export request/status hooks.
+- Live media hook with SSE path and mock fallback.
+- Guest public event route.
+- Liveshow route.
+- Payment/pricing UI surface.
+
+Current caveat: although the frontend has API services and contracts, dev can still opt into mock fallback with `VITE_MOCK_FALLBACK=true`.
+
+## Phase 3 — Backend Foundation Refactor (P0)
+
+**Status:** spec ready (2026-05-16), implementation pending
+
+**Goal:** Bring BE into alignment with FE contract. Blocker for any real-backend integration.
+
+**Tasks:**
+1. Add Flyway + migrations V1-V9 (schema per `docs/db-schema.md`)
+2. Rebuild User entity: bỏ `username`/`Role`, dùng `email`, add `auth_provider/google_sub/email_verified_at`
+3. Rebuild Event entity: title/slug/short_code/status/settings JSONB (drop `name/eventDate/address/...`)
+4. Rename `EventAlbum` → `Occasion`, add `is_default` constraint
+5. Rebuild Media entity: bỏ polymorphic `entityType`, add `event_id + occasion_id + r2_key + moderation_status + client_upload_id`
+6. Đổi tất cả `@RequestMapping("/api/v1/...")` → `/api/...`
+7. New tables: `plans` (4 rows seed), `event_subscriptions`, `payments`, `coupons`, `coupon_redemptions`
+8. GuestSessionFilter — đọc `X-Session-ID` header (bỏ cookie `UPLOAD_TOKEN`)
+9. CORS env-driven origins
+
+## Phase 4 — Backend Modules (P1)
+
+**Status:** spec ready, blocked by Phase 3
+
+### 4a — Auth module
+- Login by email (not username)
+- Email verify endpoint + Resend integration
+- OTP forgot password (BCrypt hash, 5min TTL)
+- Google OAuth2 client config + callback handler
+
+### 4b — Event + Occasion module
+- EventService CRUD + slug + short_code generator
+- Auto-create default occasion on event create
+- OccasionService CRUD (one-default constraint)
+- `GET /api/e/:short_code` public resolver (Redis cache 5min)
+- EventPermissions derive from active subscription
+- Private event password (BCrypt)
+
+### 4c — Media module
+- `R2StorageService` presigned PUT + HEAD verify
+- 2-step presign + confirm flow with `client_upload_id` idempotency
+- Quota enforcement atomic (`SELECT … FOR UPDATE`)
+- Text post path (skip presign)
+- Approve/reject PATCH endpoints
+- Async thumbnail generation (Redis queue)
+
+### 4d — Liveshow SSE module
+- `SseEmitterManager` (single-instance v1)
+- Push events: media.added, media.approved, media.deleted, heartbeat
+- LiveshowController stream endpoint
+
+### 4e — Payment + Coupon module (Sepay + VietQR)
+- `PlanService` seed 4 plans
+- `CouponService.validate()`
+- `PaymentService.createPayment()` — gen order_id, build Sepay QR URL
+- `SepayWebhookController` — idempotent activation
+- Pending payment cleanup scheduler
+- Receipt email via Resend
+- Full spec: `docs/payment-sepay-vietqr-spec.md`
+
+## Phase 5 — Integration + Launch Polish
+
+**Status:** pending Phase 4 completion
+
+**Backend:**
+- Swagger OpenAPI docs complete for all endpoints
+- Rate limiting per endpoint (Bucket4j)
+- MDC request ID logging
+- Docker + docker-compose (BE + Postgres + Redis)
+- Integration tests (Testcontainers + GreenMail mock)
+- Production smoke test với 1000 VND real Sepay payment
+
+**Frontend:**
+- Đổi `VITE_MOCK_FALLBACK=false`
+- Update plan types: `'free' | 'event' | 'business'` → 4-tier slugs
+- Add Payment QR modal + polling
+- Add Coupon input field
+- Add Google OAuth button
+- Update PricingTable component (4 cards)
+- Integration test: host create → guest upload → liveshow → host upgrade plan
+
+## Phase 6 — Post-v1 Roadmap (Deferred Features)
+
+**Status:** planned (post-Phase 5 — after FE↔BE integration validated + revenue traction confirmed)
+
+Phase 6 chia thành 4 sub-phase theo nhóm logic. Chi tiết scope/future BE surface/integration notes của từng feature: xem `docs/backend-requirements.md` §10.
+
+**Activation gate cho mỗi sub-phase** (yêu cầu trước khi mở scope):
+1. Product decision rõ ràng (ai dùng, value)
+2. FE flow hoặc admin/support flow đi kèm
+3. API contract cập nhật vào `backend-api-spec.md`
+4. DB schema/migration plan cập nhật `db-schema.md`
+5. Security / rate-limit / permission notes
+
+### Phase 6a — Operational Maturity
+
+**Trigger:** Khi có user thật + revenue thật → cần audit trail, refund flow, admin tooling.
+
+Features (theo `backend-requirements.md` §10.1):
+
+- **Admin web app** — Auth riêng + CRUD plans/coupons/payments/users/events + manual reconciliation
+- **Audit log table** — `audit_events` append-only, log mọi action quan trọng (login, payment activation, moderation, admin actions)
+- **Refund API** — `refund_requests` + admin mark refunded/rejected + email notification
+- **Multi-instance SSE** — Redis Pub/Sub bridge khi cần scale horizontal (giữ FE endpoint contract)
+
+**Internal dependency:** Refund API cần Audit log (hoặc Admin app) đi kèm.
+
+### Phase 6b — Revenue & Pricing
+
+**Trigger:** Khi có pricing data + retention data đủ để quyết định upsell strategy.
+
+Features (theo `backend-requirements.md` §10.2):
+
+- **Original-quality archive add-on** — Tách object storage tier (display/thumbnail/original) + lifecycle theo plan
+- **Subscription prorate / upgrade-discount** — Pricing engine + adjustment line (v1 trả full price)
+- **Export ZIP/PDF background jobs** — `export_jobs` table + worker + signed download URL (v1 chỉ có `allow_export` flag, chưa có background job)
+
+**Internal dependency:** Subscription prorate khuyến nghị làm SAU Audit log để debug billing.
+
+### Phase 6c — Product Feature Expansion
+
+**Trigger:** Theo user feedback / feature request rõ ràng từ host hoặc guest.
+
+Features (theo `backend-requirements.md` §10.3):
+
+- **Comment system với threading** — Interaction layer riêng (KHÔNG trộn với `media.type=text`)
+- **Co-host invite flow** — `event_members` + role-based permission + invite email (plan `moment` đã có flag v1)
+- **Custom field definitions per event** — `event_form_fields` + `guest_responses` (KHÔNG nhét vào `media.content`)
+- **Resumable upload** — Upload session + multipart/TUS-like (đã giữ `client_upload_id` v1 làm nền)
+
+**Internal dependency:** Comment system cần moderation v1 chạy ổn trước.
+
+### Phase 6d — Enterprise / Scale
+
+**Trigger:** Khi có lead B2B cụ thể. KHÔNG làm trước nếu chỉ "có thể có".
+
+Features (theo `backend-requirements.md` §10.4):
+
+- **Multi-tenancy / org account** — `organizations` + `organization_members` + billing per org (xem xét co-host 6c đã đủ chưa)
+- **i18n BE messages** — Locale negotiation + message bundle (FE map error code → tiếng Việt từ v1)
+
+**Internal dependency:** Đánh giá co-host (6c) đã đủ cho B2B chưa trước khi commit multi-tenancy.
+
+## Phase 7 — Quality and Launch Polish
+
+**Status:** planned (parallel với Phase 5 launch và ongoing sau đó)
+
+Frontend:
+- Add unit/component tests.
+- Add e2e coverage for core host and guest flows.
+- Run accessibility audit.
+- Measure bundle and Core Web Vitals.
+- Verify mobile guest upload UX.
+- Add production monitoring and analytics.
+
+Backend:
+- Add unit tests for all services.
+- Integration tests for critical workflows.
+- Load testing (concurrent uploads, live stream viewers).
+- Security hardening (input sanitization, SQL injection tests).
+
+## Technical Debt
+
+| Issue | Priority | Status |
+|-------|----------|--------|
+| BE Entity rebuild (User/Event/Media/Occasion alignment with FE contract) | P0 | Spec ready (2026-05-16), code pending in Phase 3 |
+| API URL prefix `/api/v1/` → `/api/` | P0 | Decision made (2026-05-16), code pending |
+| BE Login by email (not username) | P0 | Phase 3 |
+| Flyway migrations missing | P0 | Phase 3 |
+| `MOCK_FALLBACK` hardcoded true | P0 | Fixed 2026-05-15 (now env-driven) |
+| BE Payment module (Sepay + VietQR) | P1 | Spec ready, code in Phase 4e |
+| BE Google OAuth | P1 | Phase 4a |
+| BE SSE live stream | P1 | Phase 4d |
+| BE Coupon system | P1 | Phase 4e |
+| BE moderation (approve/reject) | P2 | Phase 4c |
+| No test/e2e scripts (FE) | P2 | Phase 7 |
+| No test/e2e scripts (BE) | P2 | Phase 7 |
+| Export jobs (background workers) | P2 (post-v1) | Phase 6b |
+| Admin web app + audit log | P2 (post-v1) | Phase 6a |
+| Refund API (manual qua banking ở v1) | P2 (post-v1) | Phase 6a |
+| Multi-instance SSE (Redis Pub/Sub bridge) | P3 (scale-driven) | Phase 6a |
+| Comment system / co-host / custom fields / resumable upload | P3 (feedback-driven) | Phase 6c |
+| Subscription prorate / archive add-on | P3 (pricing-data-driven) | Phase 6b |
+| Multi-tenancy / i18n BE | P3 (B2B-driven) | Phase 6d |
+
+## Launch Dependencies
+
+Backend (critical):
+- Event CRUD fully functional
+- Occasions/EventAlbum service + controller
+- SSE live stream endpoint
+- Guest session mechanism aligned
+- CORS configured for frontend origin
+- Database migrations applied (PostgreSQL)
+
+Frontend (critical):
+- Mock fallback configuration cleanup complete; real backend connection still needs validation
+- Real backend connection verified
+- Upload/confirm flow tested against real R2
+- SSE integration tested
+
+External:
+- Cloudflare R2 credentials + public CDN domain
+- Resend API key + verified sending domain
+- JWT secret (min 256-bit)
+- PostgreSQL host + credentials
+- Redis host + credentials
+- Sepay account + bank connection + webhook secret
+- Google OAuth client ID + secret + redirect URI whitelisted
+- Production hosting (Docker / managed Spring Boot platform)
+
+## Decision Log
+
+| Topic | Decision | Date |
+|-------|----------|------|
+| Repo structure | Full-stack monorepo (`src/` + `backend/`) | 2026-05-14 |
+| Backend framework | Spring Boot 3 (Java 21, Maven) | initial |
+| Backend branch | `tuantd` | initial |
+| Default data source | Frontend: mock fallback env-driven; Backend: real implementation | 2026-05-15 |
+| **API URL prefix** | `/api/...` (BE align to FE, no `/v1/`) | **2026-05-16** |
+| **Plan model** | Per-event one-time, 4 tiers: `trial / memory / special_day / moment` | **2026-05-16** |
+| **Payment provider** | Sepay + VietQR (NOT MoMo/VNPay) | **2026-05-16** |
+| **Auth providers v1** | Email + Google OAuth | **2026-05-16** |
+| **Admin app v1** | NOT in scope — config via Flyway migration | **2026-05-16** |
+| Backend status | ~35% complete (auth/user/media presign done; Event/Occasion/Payment/OAuth/SSE/Coupon pending) | 2026-05-16 |
+| Real backend rollout | Phase 5 (post BE Phase 3 + 4 completion) | 2026-05-16 |
+| **Post-v1 deferred features** | 13 features grouped into Phase 6a-d (Ops / Revenue / Product / Enterprise), trigger-based activation. Details: `backend-requirements.md` §10 | **2026-05-16** |

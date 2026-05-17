@@ -1,0 +1,190 @@
+hãy setup lại codex cli và code như sau cho tôi 
+1. Global Codex Config
+
+Create:
+
+~/.codex/config.toml
+
+Windows equivalent:
+
+C:\Users\<USERNAME>\.codex\config.toml
+
+Recommended config:
+
+model = "gpt-5-codex"
+
+approval_policy = "on-request"
+sandbox_mode = "workspace-write"
+
+hide_agent_reasoning = true
+
+notify = true
+Meaning
+approval_policy
+approval_policy = "on-request"
+
+Codex asks permission only for sensitive commands.
+
+Recommended for normal development.
+
+sandbox_mode
+sandbox_mode = "workspace-write"
+
+Codex can modify files only inside current project.
+
+Safer than full access.
+
+hide_agent_reasoning
+hide_agent_reasoning = true
+
+Reduces noisy reasoning output.
+
+Cleaner terminal.
+
+3. Global AGENTS.md
+
+Create:
+
+~/.codex/AGENTS.md
+
+Recommended:
+
+# Personal Rules
+
+- Prefer minimal diffs.
+- Avoid rewriting unrelated code.
+- Do not scan the whole repository unless needed.
+- Prefer reading only relevant files.
+- Keep responses concise.
+- Avoid unnecessary dependency installation.
+- Run only relevant tests.
+
+This acts as your global coding behavior.
+
+4. Project-Level AGENTS.md
+
+Inside project root:
+
+project/AGENTS.md
+
+Recommended:
+
+# Project Instructions for Codex
+
+## Role
+
+Codex is mainly used for:
+
+- implementation
+- bug fixing
+- tests
+- refactoring
+
+Claude Code handles:
+
+- brainstorming
+- architecture
+- planning
+
+---
+
+## Context Rules
+
+- Do not analyze the entire repository unless required.
+- Use IMPLEMENTATION_PLAN.md as the main task source.
+- Inspect only related files.
+
+---
+
+## Workflow
+
+1. Read IMPLEMENTATION_PLAN.md first.
+2. Identify only required files.
+3. Make minimal safe changes.
+4. Run relevant tests if available.
+5. Summarize:
+   - changed files
+   - implemented logic
+   - executed tests
+
+---
+
+## Avoid
+
+- rewriting unrelated files
+- broad architecture redesign
+- unnecessary package installation
+- unnecessary repo exploration
+
+Codex Rules
+
+Create:
+
+.codex/rules.json
+
+Recommended:
+
+{
+  "allow": [
+    "npm test",
+    "npm run lint",
+    "git status"
+  ],
+  "ask": [
+    "npm install",
+    "docker",
+    "git push"
+  ],
+  "deny": [
+    "rm -rf",
+    "sudo",
+    "format"
+  ]
+}
+
+Benefits:
+
+safer execution
+less accidental commands
+less wasted token usage
+more predictable behavior
+8. Ignore Large Folders
+
+Create:
+
+.codex/.codexignore
+
+Recommended:
+
+node_modules
+dist
+build
+coverage
+.next
+.cache
+tmp
+
+Benefits:
+
+faster analysis
+lower context usage
+less unnecessary scanning
+9. package.json Optimization
+
+Add lightweight scripts:
+
+{
+  "scripts": {
+    "lint:agent": "eslint src",
+    "test:agent": "vitest run"
+  }
+}
+
+Then add inside AGENTS.md:
+
+Run only:
+
+- npm run lint:agent
+- npm run test:agent
+
+This prevents Codex from guessing commands.

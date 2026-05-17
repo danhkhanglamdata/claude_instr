@@ -1,0 +1,51 @@
+# Phase 01 — Fix Simulation Guard in useLiveSlideshowState
+
+## Overview
+- **Priority**: High (bug fix — phải làm trước)
+- **Status**: done
+- **File**: `src/features/events/components/live-slideshow/use-live-slideshow-state.ts`
+
+## Problem
+
+`useLiveSlideshowState` có một `useEffect` inject ảnh Picsum giả mỗi 20s để simulate new media.
+`isPreview` được nhận vào hook nhưng **không được dùng để guard effect này**.
+
+Hậu quả: Khi embed `LiveSlideshow isPreview={true}` trong OverviewTab, sau 20s ảnh giả sẽ xuất hiện và ghi đè ảnh thật của sự kiện.
+
+## Fix
+
+**File**: `src/features/events/components/live-slideshow/use-live-slideshow-state.ts`
+
+```ts
+// BEFORE (line 119-133) — chạy không điều kiện
+React.useEffect(() => {
+  const interval = setInterval(() => {
+    const newMedia: MediaItem = { ... picsum url ... };
+    setMedia(prev => [newMedia, ...prev.slice(0, 29)]);
+    setCurrentIndex(0);
+  }, 20000);
+  return () => clearInterval(interval);
+}, []);
+
+// AFTER — guard bằng isPreview
+React.useEffect(() => {
+  if (isPreview) return; // preview mode: không inject fake media
+  const interval = setInterval(() => {
+    const newMedia: MediaItem = { ... picsum url ... };
+    setMedia(prev => [newMedia, ...prev.slice(0, 29)]);
+    setCurrentIndex(0);
+  }, 20000);
+  return () => clearInterval(interval);
+}, [isPreview]);
+```
+
+## Implementation Steps
+
+1. Mở `src/features/events/components/live-slideshow/use-live-slideshow-state.ts`
+2. Tìm effect "Simulate new media arriving" (khoảng line 119)
+3. Thêm `if (isPreview) return;` làm dòng đầu của effect callback
+4. Thêm `isPreview` vào dependency array
+
+## Success Criteria
+- `useLiveSlideshowState` với `isPreview=true` không inject fake media sau 20s
+- `useLiveSlideshowState` với `isPreview=false` (LiveshowPage thật) vẫn hoạt động bình thường

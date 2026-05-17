@@ -1,0 +1,145 @@
+import React from 'react';
+import { MediaItem, FloatingItem } from '../LiveSlideshow';
+import { PLACEHOLDER_IMAGES } from '../../../../config/external-urls';
+
+interface UseLiveSlideshowStateProps {
+  initialMedia: MediaItem[];
+  layout: 'bento' | 'polaroid' | 'mosaic' | 'waterfall' | 'split';
+  slideSpeed: number;
+  isPreview: boolean;
+}
+
+interface UseLiveSlideshowStateResult {
+  media: MediaItem[];
+  currentIndex: number;
+  polaroidPile: { item: MediaItem; rotation: number; x: number; y: number }[];
+  floatingItems: FloatingItem[];
+  isPaused: boolean;
+  setIsPaused: React.Dispatch<React.SetStateAction<boolean>>;
+  setIsMuted: React.Dispatch<React.SetStateAction<boolean>>;
+  isMuted: boolean;
+}
+
+export const useLiveSlideshowState = ({
+  initialMedia,
+  layout,
+  slideSpeed,
+  isPreview,
+}: UseLiveSlideshowStateProps): UseLiveSlideshowStateResult => {
+  const [media, setMedia] = React.useState<MediaItem[]>(initialMedia);
+  const [currentIndex, setCurrentIndex] = React.useState(0);
+  const [polaroidPile, setPolaroidPile] = React.useState<{ item: MediaItem; rotation: number; x: number; y: number }[]>([]);
+  const [isPaused, setIsPaused] = React.useState(false);
+  const [isMuted, setIsMuted] = React.useState(true);
+  const [floatingItems, setFloatingItems] = React.useState<FloatingItem[]>([]);
+  const lastLaneRef = React.useRef<number>(-1);
+  const laneCooldownsRef = React.useRef<Record<number, number>>({});
+  const mediaRef = React.useRef<MediaItem[]>(initialMedia);
+
+  React.useEffect(() => {
+    if (layout === 'polaroid') {
+      const activeItem = media[currentIndex];
+      if (activeItem) {
+        const newItem = {
+          item: activeItem,
+          rotation: (Math.random() - 0.5) * 20,
+          x: (Math.random() - 0.5) * 40,
+          y: (Math.random() - 0.5) * 40
+        };
+        setPolaroidPile(prev => [...prev.slice(-4), newItem]);
+      }
+    } else {
+      setPolaroidPile([]);
+    }
+  }, [currentIndex, layout, media]);
+
+  React.useEffect(() => {
+    mediaRef.current = media;
+  }, [media]);
+
+  // Auto-advance slideshow
+  React.useEffect(() => {
+    if (isPaused) return;
+    const interval = setInterval(() => {
+      setCurrentIndex((prev) => (prev + 1) % media.length);
+    }, slideSpeed * 1000);
+    return () => clearInterval(interval);
+  }, [media.length, isPaused, slideSpeed]);
+
+  // Floating items
+  React.useEffect(() => {
+    const createFloatingItem = () => {
+      const now = Date.now();
+      const currentMedia = mediaRef.current;
+      const imageMedia = currentMedia.filter(m => m.type === 'image');
+      if (imageMedia.length === 0) return;
+
+      const randomMedia = imageMedia[Math.floor(Math.random() * imageMedia.length)];
+      const allLanes = [6, 12, 20, 28, 72, 80, 88, 96];
+
+      const availableLanes = allLanes.filter(lane => {
+        const cooldown = laneCooldownsRef.current[lane] || 0;
+        return now >= cooldown;
+      });
+
+      if (availableLanes.length === 0) return;
+
+      let selectedLane;
+      if (availableLanes.includes(6) && Math.random() < 0.4) {
+        selectedLane = 6;
+      } else {
+        selectedLane = availableLanes[Math.floor(Math.random() * availableLanes.length)];
+      }
+
+      const duration = 5 + Math.random() * 2;
+      const cooldownMs = 2500;
+
+      laneCooldownsRef.current[selectedLane] = now + cooldownMs;
+      lastLaneRef.current = selectedLane;
+
+      const newItem: FloatingItem = {
+        ...randomMedia,
+        id: `float-${Math.random()}-${now}`,
+        left: selectedLane,
+        size: 160,
+        duration,
+        delay: 0
+      };
+
+      setFloatingItems(prev => [...prev.slice(-12), newItem]);
+    };
+
+    const interval = setInterval(createFloatingItem, 1000);
+    setTimeout(createFloatingItem, 100);
+    setTimeout(createFloatingItem, 1200);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Simulate new media arriving
+  React.useEffect(() => {
+    const interval = setInterval(() => {
+      const newMedia: MediaItem = {
+        id: Math.random().toString(),
+        type: Math.random() > 0.2 ? 'image' : 'text',
+        url: `${PLACEHOLDER_IMAGES.PICSUM}/seed/${Math.random()}/800/600`,
+        content: Math.random() > 0.8 ? "Chúc mừng hạnh phúc hai bạn! Trăm năm hạnh phúc nhé!" : undefined,
+        author: `Khách mời ${Math.floor(Math.random() * 100)}`,
+        timestamp: new Date()
+      };
+      setMedia(prev => [newMedia, ...prev.slice(0, 29)]);
+      setCurrentIndex(0);
+    }, 20000);
+    return () => clearInterval(interval);
+  }, []);
+
+  return {
+    media,
+    currentIndex,
+    polaroidPile,
+    floatingItems,
+    isPaused,
+    setIsPaused,
+    isMuted,
+    setIsMuted,
+  };
+};

@@ -1,0 +1,66 @@
+# Plan: Title Font Family Feature
+
+**Created:** 2026-05-07
+**Feature:** Cho phép Host chọn font family cho tên sự kiện, hiển thị trong Host/Guest/Liveshow
+
+---
+
+## Context
+
+Host muốn tùy chỉnh font chữ của tên sự kiện để phù hợp với style của sự kiện. Font family được lưu vào API, hiển thị bên cạnh tên sự kiện trong GeneralSettings. Mặc định là Be Vietnam Pro (style hiện tại).
+
+---
+
+## Approach
+
+1. Thêm `title_font_family` vào `Event.settings`
+2. Tạo component dropdown chọn font (10 fonts) trong GeneralSettings — bên cạnh input tên sự kiện
+3. Dropdown hiển thị font name THEO STYLE của font đó (Times New Roman render = font Times New Roman)
+4. Default hiển thị "default" (không preview font)
+5. **Chỉ GuestJoinScreen** áp dụng font_family từ settings (Host header, Guest gallery, Liveshow dùng font mặc định)
+
+---
+
+## Phases
+
+| # | Phase | Status |
+|---|-------|--------|
+| 1 | Update TypeScript types | completed |
+| 2 | Create TitleFontDropdown component | completed |
+| 3 | Integrate into GeneralSettings | completed |
+| 4 | Apply to GuestJoinScreen only | completed |
+| 5 | Update session log | completed |
+
+---
+
+## Font Options (10 families)
+
+| # | font_family | Dropdown display |
+|---|-------------|------------------|
+| 1 | `'Be Vietnam Pro', sans-serif` | default |
+| 2 | `'Playfair Display', serif` | Playfair Display |
+| 3 | `'Times New Roman', Times, serif` | Times New Roman |
+| 4 | `'Arial', sans-serif` | Arial |
+| 5 | `'Georgia', serif` | Georgia |
+| 6 | `'Courier New', monospace` | Courier New |
+| 7 | `'Verdana', sans-serif` | Verdana |
+| 8 | `'Comic Sans MS', cursive` | Comic Sans MS |
+| 9 | `'Segoe UI', sans-serif` | Segoe UI |
+| 10 | `'Helvetica Neue', sans-serif` | Helvetica Neue |
+
+---
+
+## Files to modify
+
+- `src/types/index.ts` — Event.settings thêm `title_font_family`
+- `src/features/events/components/event-detail/components/GeneralSettings.tsx` — thêm TitleFontDropdown
+- `src/features/events/pages/guest/components/GuestJoinScreen.tsx` — áp dụng font_family
+- *(EventDetailHeader, GuestEventHeader, Liveshow — KHÔNG dùng title_font_family, giữ font mặc định)*
+
+---
+
+## Key constraint
+
+- **Chỉ lưu font_family** — weight/style/spacing GIỮ NGUYÊN không đổi
+- Default = `'Be Vietnam Pro', sans-serif` → hiển thị "default" trong dropdown
+- Dropdown options hiển thị text THEO style của font đó

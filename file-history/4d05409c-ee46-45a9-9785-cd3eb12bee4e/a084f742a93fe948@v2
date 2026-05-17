@@ -1,0 +1,153 @@
+import React from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { Calendar, MapPin } from 'lucide-react';
+import { cn } from '../../../../../utils';
+import { Event } from '../../../../../types';
+import { PLACEHOLDER_IMAGES } from '../../../../../config/external-urls';
+
+interface GuestJoinScreenProps {
+  event: Event;
+  /** Called immediately on button click with empty string (no name collected) */
+  onJoin: (name: string) => void;
+}
+
+/**
+ * Landing screen — matches MobilePreview layout (light bg, image top, content below).
+ * Single "Tham gia nào!" CTA button. No name input.
+ */
+export const GuestJoinScreen: React.FC<GuestJoinScreenProps> = ({ event, onJoin }) => {
+  const [currentBgIndex, setCurrentBgIndex] = React.useState(0);
+
+  const backgrounds =
+    event.settings?.album_backgrounds?.length
+      ? event.settings.album_backgrounds
+      : [event.cover_image_url].filter(Boolean) as string[];
+
+  React.useEffect(() => {
+    if (backgrounds.length <= 1) return;
+    const interval = setInterval(() => {
+      setCurrentBgIndex(prev => (prev + 1) % backgrounds.length);
+    }, 4500);
+    return () => clearInterval(interval);
+  }, [backgrounds.length]);
+
+  const currentBg =
+    backgrounds[currentBgIndex] || `${PLACEHOLDER_IMAGES.PICSUM}/seed/join/1920/1080`;
+
+  // Format date DD.MM.YYYY
+  const formatDate = (dateStr: string | null | undefined) => {
+    if (!dateStr) return '';
+    try {
+      const d = new Date(dateStr);
+      const day = d.getDate().toString().padStart(2, '0');
+      const month = (d.getMonth() + 1).toString().padStart(2, '0');
+      const year = d.getFullYear();
+      return `${day}.${month}.${year}`;
+    } catch {
+      return dateStr;
+    }
+  };
+
+  // Event type label
+  const typeLabel = (() => {
+    switch (event.event_type) {
+      case 'wedding': return 'Đám cưới';
+      case 'birthday': return 'Sinh nhật';
+      case 'corporate': return 'Sự kiện doanh nghiệp';
+      case 'party': return 'Tiệc tùng';
+      case 'travel': return 'Du lịch';
+      case 'yearbook': return 'Kỉ yếu';
+      default: return null;
+    }
+  })();
+
+  return (
+    <div className="min-h-screen bg-cream-50 flex flex-col">
+      {/* ── Top: Cover Image (45% height) ── */}
+      <div className="relative h-[45vh] shrink-0 w-full overflow-hidden">
+        <AnimatePresence mode="wait">
+          <motion.img
+            key={currentBg}
+            src={currentBg}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 2.5 }}
+            className="absolute inset-0 w-full h-full object-cover"
+            referrerPolicy="no-referrer"
+            alt=""
+          />
+        </AnimatePresence>
+        {/* Gradient overlay */}
+        <div className="absolute inset-0 bg-gradient-to-b from-black/20 via-black/10 to-black/80" />
+
+        {/* Status badge (event type) */}
+        {typeLabel && (
+          <div className="absolute top-4 left-4 z-10 bg-black/40 backdrop-blur-md px-2.5 py-1 rounded-full border border-white/10">
+            <span className="text-[10px] font-bold text-white tracking-widest uppercase">
+              {typeLabel}
+            </span>
+          </div>
+        )}
+
+        {/* Bottom info inside image */}
+        <div className="absolute bottom-4 left-4 right-4 z-10 flex flex-col gap-2.5">
+          <h1
+            className="text-white text-[1.75rem] font-bold leading-[1.15] tracking-wide"
+            style={{ fontFamily: 'Playfair Display, serif', fontStyle: 'italic' }}
+          >
+            {event.title}
+          </h1>
+
+          <div className="flex flex-col gap-1.5 text-white/90">
+            {event.starts_at && (
+              <div className="flex items-center gap-1.5">
+                <Calendar className="w-3.5 h-3.5" />
+                <span className="text-[11px] font-medium tracking-wide">
+                  {formatDate(event.starts_at)}
+                </span>
+              </div>
+            )}
+            {event.location && (
+              <div className="flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5" />
+                <span className="text-[11px] font-medium tracking-wide">
+                  {event.location}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* ── Bottom: Content ── */}
+      <div className="flex-1 flex flex-col items-center px-6 pt-6 pb-8 bg-cream-50">
+        {/* Description */}
+        <div className="mb-auto text-center w-full">
+          {event.subtitle ? (
+            <p className="text-warm-600 text-[13px] leading-[1.6] italic font-medium mb-2.5">
+              &ldquo;{event.subtitle}&rdquo;
+            </p>
+          ) : (
+            <p className="text-warm-400 text-[11px] italic">
+              Hãy tham gia chia sẻ khoảnh khắc!
+            </p>
+          )}
+        </div>
+
+        {/* Single CTA button */}
+        <div className="w-full mt-auto">
+          <button
+            onClick={() => onJoin('')}
+            className={cn(
+              'w-full bg-orange-500 text-white py-3.5 rounded-pill font-bold text-[13px]',
+              'shadow-[0_8px_16px_-4px_rgba(255,107,53,0.35)]',
+              'active:scale-[0.98] transition-all hover:bg-orange-600'
+            )}
+          >
+            Tham gia nào!
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

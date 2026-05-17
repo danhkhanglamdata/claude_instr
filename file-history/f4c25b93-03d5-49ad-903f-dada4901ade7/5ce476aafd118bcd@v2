@@ -1,0 +1,49 @@
+# Code Standards Implementation Plan
+
+**Goal:** Fix all violations from `standards-260424-2055-code-standards-naming-audit.md`
+
+**Parallel agents verified current state:**
+- ✅ Already fixed: Orphaned `src/components/event/`, featureService mockEvents import, ModerationTab/EventModeration direct service calls, GuestUploadSheet simulation, endpoints.ts exists, auth.api.ts fully real
+- ❌ Still needs fixing: 4 remaining issue categories
+
+---
+
+## Verification Summary
+
+| Issue | Status | Notes |
+|-------|--------|-------|
+| Orphaned `src/components/event/` | ✅ Fixed | Directory removed |
+| `featureService.ts` mockEvents import | ✅ Fixed | Dead import removed |
+| ModerationTab direct service calls | ✅ Fixed | Now uses proper hooks |
+| EventModeration direct service calls | ✅ Fixed | Now uses proper hooks |
+| GuestUploadSheet simulation | ✅ Fixed | Real `useGuestUpload` hooked |
+| `endpoints.ts` | ✅ Fixed | Now exists |
+| auth.api.ts fake tokens | ✅ Fixed | Fully wired to real API |
+| GuestsTab mock data | ❌ Still mock | No `useGuests(eventId)` hook |
+| TypeScript `any` types | ❌ 2 locations | `useEvents.ts:50`, `store/index.ts:19` |
+| File sizes (>200 lines) | ❌ 8 files | EventNew, SettingsTabContent, LiveSlideshow, EventPublic, Payment, Dashboard, EventModeration, EventSetup |
+| Page naming (missing Page suffix) | ❌ 10 files | Login, Register, Dashboard, EventDetail, EventNew, EventLiveshow, EventModeration, EventSetup, EventPublic, Payment |
+| Hardcoded external URLs | ❌ 16 files | picsum.photos, api.qrserver.com, memoraize.vn |
+
+---
+
+## Implementation Phases
+
+| Phase | Task | Priority | Status |
+|-------|------|----------|--------|
+| 1 | Fix TypeScript `any` types | P0 | Pending |
+| 2 | Add real API hook for GuestsTab | P0 | Pending |
+| 3 | Refactor files >200 lines | P1 | Pending |
+| 4 | Rename pages with Page suffix | P2 | Pending |
+| 5 | Move hardcoded URLs to config | P3 | Pending |
+
+**Dependencies:** Phase 3 (file size) depends on Phase 4 (renames) for EventNew, EventModeration, EventSetup. Others are independent.
+
+**Key constraints:** Follow YAGNI/KISS/DRY — keep changes minimal, surgical. No new features.
+
+---
+- Phase 1: `phase-01-typescript-any-fix.md`
+- Phase 2: `phase-02-gueststab-hook.md`
+- Phase 3: `phase-03-file-size-refactor.md`
+- Phase 4: `phase-04-page-renames.md`
+- Phase 5: `phase-05-urls-config.md`

@@ -1,0 +1,59 @@
+
+import { mockEvents } from './mock/events';
+
+export type PlanType = 'free' | 'pro' | 'business';
+
+export interface FeatureConfig {
+  id: string;
+  name: string;
+  minPlan: PlanType;
+}
+
+export const FEATURES = {
+  ANONYMOUS_MESSAGING: 'anonymous_messaging',
+  LIVESHOW_CUSTOM_TICKER: 'liveshow_custom_ticker',
+  ZIP_DOWNLOAD: 'zip_download',
+  MODERATION: 'moderation',
+  CUSTOM_BRANDING: 'custom_branding',
+  UNLIMITED_OCCASIONS: 'unlimited_occasions',
+} as const;
+
+// This would normally come from a database/admin setting
+const featureConfigs: FeatureConfig[] = [
+  { id: FEATURES.ANONYMOUS_MESSAGING, name: 'Nhắn tin ẩn danh', minPlan: 'pro' },
+  { id: FEATURES.LIVESHOW_CUSTOM_TICKER, name: 'Dòng chữ chạy Liveshow', minPlan: 'pro' },
+  { id: FEATURES.ZIP_DOWNLOAD, name: 'Tải toàn bộ Album (ZIP)', minPlan: 'pro' },
+  { id: FEATURES.MODERATION, name: 'Kiểm duyệt ảnh', minPlan: 'business' },
+  { id: FEATURES.CUSTOM_BRANDING, name: 'Branding riêng', minPlan: 'business' },
+  { id: FEATURES.UNLIMITED_OCCASIONS, name: 'Không giới hạn dịp lễ', minPlan: 'pro' },
+];
+
+export const featureService = {
+  // Check if a feature is available for a user plan
+  isFeatureEnabled: (featureId: string, userPlan: PlanType = 'free') => {
+    const config = featureConfigs.find(f => f.id === featureId);
+    if (!config) return true; // Default to enabled if not defined
+
+    const planWeights: Record<PlanType, number> = {
+      'free': 0,
+      'pro': 1,
+      'business': 2
+    };
+
+    return planWeights[userPlan] >= planWeights[config.minPlan];
+  },
+
+  // Get the required plan for a feature
+  getRequiredPlan: (featureId: string): PlanType => {
+    return featureConfigs.find(f => f.id === featureId)?.minPlan || 'free';
+  },
+
+  // FOR DEMO: Simulate the "10 days free" logic
+  isTrialPeriod: (createdAt: string) => {
+    const createdDate = new Date(createdAt);
+    const now = new Date();
+    const diffTime = Math.abs(now.getTime() - createdDate.getTime());
+    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+    return diffDays <= 10;
+  }
+};

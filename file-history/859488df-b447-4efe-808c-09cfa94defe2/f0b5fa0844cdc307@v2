@@ -1,0 +1,148 @@
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { mediaApi } from '../../services/api/media.api';
+import toast from 'react-hot-toast';
+
+export const useOccasionMedia = (occasionId: string) =>
+  useInfiniteQuery({
+    queryKey: ['media', 'occasion', occasionId],
+    queryFn: ({ pageParam = 1 }) => mediaApi.getByOccasion(occasionId, { page: pageParam as number, per_page: 20 }),
+    getNextPageParam: (last) => last.pagination.page < last.pagination.total_pages ? last.pagination.page + 1 : undefined,
+    enabled: !!occasionId,
+    initialPageParam: 1,
+  });
+
+export const useEventMedia = (eventId: string, filter?: { moderation_status?: 'pending' | 'approved' | 'rejected'; occasion_id?: string }) =>
+  useInfiniteQuery({
+    queryKey: ['media', 'event', eventId, filter],
+    queryFn: ({ pageParam = 1 }) => mediaApi.getByEvent(eventId, { page: pageParam as number, per_page: 20, ...filter }),
+    getNextPageParam: (last) => last.pagination.page < last.pagination.total_pages ? last.pagination.page + 1 : undefined,
+    enabled: !!eventId,
+    initialPageParam: 1,
+  });
+
+export const useDeleteMedia = (eventId: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (mediaId: string) => mediaApi.delete(mediaId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['media', 'event', eventId] });
+      toast.success('Đã xoá ảnh.');
+    },
+  });
+};
+
+export const useApproveMedia = (eventId: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (mediaId: string) => mediaApi.approve(mediaId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['media', 'event', eventId] });
+      toast.success('Đã duyệt ảnh.');
+    },
+    onError: () => toast.error('Ui, duyệt chưa được 😅'),
+  });
+};
+
+export const useRejectMedia = (eventId: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ mediaId, reason }: { mediaId: string; reason?: string }) =>
+      mediaApi.reject(mediaId, reason),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['media', 'event', eventId] });
+      toast.success('Đã từ chối ảnh.');
+    },
+    onError: () => toast.error('Ui, thao tác chưa được 😅'),
+  });
+};
+
+// P0-3 fix: Bulk operations now wrapped in hooks with proper Promise.allSettled
+export const useBulkApproveMedia = (eventId: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (mediaIds: string[]) => {
+      const results = await Promise.allSettled(mediaIds.map(id => mediaApi.approve(id)));
+      const succeeded = results.filter(r => r.status === 'fulfilled').length;
+      const failed = results.filter(r => r.status === 'rejected').length;
+      return { succeeded, failed };
+    },
+    onSuccess: ({ succeeded, failed }) => {
+      qc.invalidateQueries({ queryKey: ['media', 'event', eventId] });
+      if (failed === 0) {
+        toast.success(`Đã duyệt ${succeeded} ảnh 🎉`);
+      } else {
+        toast.success(`Đã duyệt ${succeeded} ảnh. ${failed} thất bại.`);
+      }
+    },
+    onError: () => toast.error('Ui, thao tác chưa được 😅'),
+  });
+};
+
+export const useBulkRejectMedia = (eventId: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (mediaIds: string[]) => {
+      const results = await Promise.allSettled(mediaIds.map(id => mediaApi.reject(id)));
+      const succeeded = results.filter(r => r.status === 'fulfilled').length;
+      const failed = results.filter(r => r.status === 'rejected').length;
+      return { succeeded, failed };
+    },
+    onSuccess: ({ succeeded, failed }) => {
+      qc.invalidateQueries({ queryKey: ['media', 'event', eventId] });
+      if (failed === 0) {
+        toast.success(`Đã từ chối ${succeeded} ảnh.`);
+      } else {
+        toast.success(`Đã từ chối ${succeeded} ảnh. ${failed} thất bại.`);
+      }
+    },
+    onError: () => toast.error('Ui, thao tác chưa được 😅'),
+  });
+};
+
+// P0-2 fix: Real upload flow using presign → R2 → confirm
+export interface UseGuestUploadOptions {
+  occasionId: string;
+  displayName: string | null;
+  isAnonymous: boolean;
+  caption?: string;
+  onProgress?: (pct: number) => void;
+}
+
+export const useGuestUpload = () => {
+  const qc = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({ file, options }: { file: File; options: UseGuestUploadOptions }) => {
+      const { occasionId, displayName, isAnonymous, caption, onProgress } = options;
+
+      // Step 1: Get presigned URL
+      const presignData = await mediaApi.presign(occasionId, {
+        filename: file.name,
+        mime_type: file.type,
+        file_size_bytes: file.size,
+        is_anonymous: isAnonymous,
+      });
+
+      // Step 2: Upload directly to R2 with progress tracking
+      await mediaApi.uploadToR2(presignData.presigned_url, file, onProgress);
+
+      // Step 3: Confirm upload
+      const confirmed = await mediaApi.confirm(occasionId, {
+        media_id: presignData.media_id,
+        display_name: isAnonymous ? null : displayName,
+        is_anonymous: isAnonymous,
+        field_values: caption ? [{ field_key: 'caption', value_text: caption }] : [],
+      });
+
+      return confirmed;
+    },
+    onSuccess: () => {
+      // Invalidate occasion media so gallery refetches
+      qc.invalidateQueries({ queryKey: ['media', 'occasion'] });
+      toast.success('Gửi rồi! Đẹp lắm 🎉');
+    },
+    onError: (err: Error) => {
+      toast.error(err.message || 'Ui, gửi chưa được 😅');
+    },
+  });
+};

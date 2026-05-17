@@ -1,0 +1,546 @@
+# Guest Participation Flow — Implementation Plan
+
+**Date:** 2026-04-29
+**Scope:** Luồng khách tham gia sự kiện (QR scan → Landing → Join → Gallery → Upload)
+**Reference:** `.design-temp/design-system/ui_kits/guest/` và `BRAND_SYSTEM.md`
+
+---
+
+## Overview
+
+Cần implement luồng guest tham gia sự kiện theo design reference. Bao gồm:
+1. GuestLanding (màn hình đầu tiên khi quét QR)
+2. GuestEventHeader (hero + thông tin sự kiện)
+3. GuestGalleryView (lưới ảnh + tabs)
+4. GuestUploadSheet (bottom sheet upload)
+5. SocialProofBar (social proof strip)
+6. FloatingUploadButton (sticky CTA)
+
+**Độ ưu tiên:** P0 = Missing content, P1 = Style fixes, P2 = Enhancements
+
+---
+
+## Phase Summary
+
+| Phase | Component | Priority | Status |
+|-------|-----------|----------|--------|
+| 1 | GuestJoinScreen (Landing) | P0 | Pending |
+| 2 | GuestEventHeader (Hero) | P0 | Pending |
+| 3 | GuestGalleryView (Tabs + Grid) | P0 | Pending |
+| 4 | GuestUploadSheet (Upload Flow) | P1 | Pending |
+| 5 | SocialProofBar + FloatingUploadButton | P1 | Pending |
+| 6 | Integration + Testing | P2 | Pending |
+
+---
+
+## Phase 1: GuestJoinScreen (Landing)
+
+### Mục tiêu
+Implement màn hình landing khi guest quét QR — full-bleed photo slideshow + join card.
+
+### Reference
+- `ui_kits/guest/components.jsx` — GuestLanding component
+- `ui_kits/guest/join_flow.jsx` — Join flow
+
+### Design Specs
+
+**Container:**
+```
+background: #0F0F0F
+height: 100%
+overflow: hidden
+```
+
+**Photo Slideshow:**
+```
+Photos: 4 images (GPHOTOS array)
+Interval: 4500ms
+Opacity transition: 2.5s ease
+Active opacity: 0.55 (not 1.0)
+```
+
+**Gradient Overlay:**
+```
+linear-gradient(to bottom,
+  rgba(0,0,0,0.5) 0%,    // SAI — hiện tại 0.2
+  rgba(0,0,0,0.3) 50%,   // SAI — hiện tại 0.1
+  rgba(0,0,0,0.75) 100%  // SAI — hiện tại 0.8
+)
+```
+
+**Watermark Chip (top center):**
+```
+background: rgba(255,255,255,0.12)
+backdropFilter: blur(20px)
+borderRadius: 999
+border: 1px solid rgba(255,255,255,0.2)
+padding: 8px 14px
+fontSize: 10, fontWeight: 900, letterSpacing: 0.15em, uppercase
+Heart icon + "Made with Memoraize" (Memoraize italic orange)
+```
+
+**Title:**
+```
+fontFamily: var(--font-display) italic
+fontWeight: 900
+fontSize: 44px (desktop), 36px (mobile)
+lineHeight: 1.1
+color: #fff
+textShadow: 0 8px 32px rgba(0,0,0,0.5)
+```
+
+**Subtitle (date/location):**
+```
+fontSize: 15px
+fontStyle: italic
+color: #F5F5F5
+opacity: 0.95
+lineHeight: 1.5
+```
+
+**Join Card:**
+```
+background: #fff
+borderRadius: 32px  // SAI — hiện tại 40px
+padding: 22px
+boxShadow: 0 24px 64px rgba(0,0,0,0.4)
+border: 1px solid rgba(255,255,255,0.1)
+```
+
+**Input:**
+```
+height: 56px  // SAI — hiện tại 64px
+background: var(--cream-50)
+border: 1.5px solid transparent
+borderRadius: 20px
+padding: 0 20px
+fontWeight: 800, fontSize: 16
+```
+
+**CTA Button:**
+```
+height: 60px  // SAI — hiện tại 64px
+borderRadius: 30px
+background: var(--orange-500)
+color: #fff
+fontWeight: 900
+fontSize: 16
+letterSpacing: 0.15em
+textTransform: uppercase
+boxShadow: 0 16px 32px rgba(255,107,53,0.4)
+```
+
+### Steps
+
+- [ ] Fix gradient values: `0.5/0.3/0.75` thay vì `0.2/0.1/0.8`
+- [ ] Fix photo interval: 4500ms thay vì 5000ms
+- [ ] Fix photo opacity: 0.55 thay vì 1.0
+- [ ] Fix card borderRadius: 32px thay vì 40px
+- [ ] Fix input height: 56px thay vì 64px
+- [ ] Fix CTA height: 60px thay vì 64px
+- [ ] Add watermark chip (Memoraize branding)
+- [ ] Add italic subtitle with date/location
+
+---
+
+## Phase 2: GuestEventHeader (Hero)
+
+### Mục tiêu
+Fix hero section với proper gradient, status badge, greeting, date/location icons.
+
+### Reference
+- `ui_kits/guest/components.jsx` — GuestEvent component
+
+### Design Specs
+
+**Hero Section:**
+```
+height: 320px (fixed)
+position: relative
+overflow: hidden
+```
+
+**Photo Slideshow:**
+```
+Photos: 3 images
+Interval: 4500ms  // SAI — hiện tại 5000ms
+Opacity transition: 2.5s ease  // SAI — hiện tại 1s
+```
+
+**Gradient Overlay:**
+```
+linear-gradient(to bottom,
+  rgba(0,0,0,0.15) 0%,    // SAI — hiện tại 0.2
+  rgba(0,0,0,0.1) 50%,    // SAI — hiện tại 0.1
+  rgba(28,25,23,0.75) 100%
+)
+```
+
+**Top Bar (absolute positioned):**
+```
+position: absolute, top: 14px, left: 14px, right: 14px
+display: flex, justifyContent: space-between, alignItems: center
+```
+
+**Status Badge ("Đang diễn ra"):**
+```
+background: rgba(0,0,0,0.4)
+backdropFilter: blur(12px)
+padding: 6px 12px
+borderRadius: 999
+fontSize: 11, fontWeight: 700, color: #fff
+LiveDot (pulsing) + "Đang diễn ra"
+```
+
+**Greeting Button ("Xin chào, {name}"):**
+```
+background: rgba(0,0,0,0.4)
+backdropFilter: blur(12px)
+padding: 6px 12px
+borderRadius: 999
+border: none
+fontSize: 11, fontWeight: 700, color: #fff
+cursor: pointer
+```
+
+**Title Block:**
+```
+position: absolute, left: 24px, right: 24px, bottom: 24px
+```
+
+**Event Title:**
+```
+fontFamily: var(--font-display) italic
+fontWeight: 900
+fontSize: 36px
+lineHeight: 1.1
+color: #fff
+textShadow: 0 8px 32px rgba(0,0,0,0.5)
+```
+
+**Meta Row (date + location):**
+```
+fontSize: 12px
+marginTop: 6px
+opacity: 0.9
+display: flex, gap: 12
+Icons.Calendar size 12 + date
+Icons.MapPin size 12 + location
+```
+
+**Body Padding:**
+```
+padding: 16px 16px 100px
+```
+
+**Sticky CTA (bottom):**
+```
+position: absolute, left: 16px, right: 16px, bottom: 16px
+display: flex, gap: 10
+```
+
+**Primary Button (Upload):**
+```
+flex: 1
+height: 52px
+borderRadius: 26 (pill)
+background: var(--orange-500)
+color: #fff
+fontWeight: 800, fontSize: 15
+boxShadow: 0 12px 24px rgba(255,107,53,0.4)
+Icons.Upload size 18
+text: "Chia sẻ ảnh"
+```
+
+**Secondary Button (Heart):**
+```
+width: 52px, height: 52px
+borderRadius: 26
+background: #fff
+border: 1.5px solid var(--cream-200)
+color: var(--warm-600)
+Icons.Heart size 20
+```
+
+### Steps
+
+- [ ] Change hero height: 320px (fixed) thay vì 70vh
+- [ ] Fix gradient: `0.15/0.1/0.75` thay vì `0.2/0.1/0.8`
+- [ ] Fix animation: 4500ms interval, 2.5s fade
+- [ ] Add Live status badge top-left
+- [ ] Add greeting button top-right ("Xin chào, {name}")
+- [ ] Add date/location icons below title
+- [ ] Add 2nd heart button next to upload CTA
+
+---
+
+## Phase 3: GuestGalleryView (Tabs + Grid)
+
+### Mục tiêu
+Fix occasion tabs style (underline thay vì pill) và layout.
+
+### Reference
+- `ui_kits/guest/components.jsx` — OccasionTabs, Gallery
+
+### OccasionTabs Design
+
+**Container:**
+```
+display: flex
+gap: 0
+borderBottom: 1px solid var(--cream-200)
+overflow: auto
+```
+
+**Tab Button:**
+```
+padding: 14px 18px
+background: transparent
+border: none
+borderBottom: {active ? '2px solid var(--orange-500)' : '2px solid transparent'}
+fontSize: 14
+fontWeight: active ? 800 : 600
+color: active ? var(--orange-500) : var(--warm-600)
+whiteSpace: nowrap
+transition: all 150ms
+```
+
+**Count Badge in Tab:**
+```
+fontWeight: 700
+marginLeft: 4px
+fontSize: 12
+opacity: 0.6
+```
+
+### Gallery Design
+
+**Grid:**
+```
+display: grid
+gridTemplateColumns: repeat(3, 1fr)
+gap: 2px
+```
+
+**Cell:**
+```
+aspectRatio: 1
+overflow: hidden
+cursor: pointer
+background: var(--cream-200)
+```
+
+**Image Hover:**
+```
+transform: scale(1.04)
+transition: 400ms
+```
+
+### Steps
+
+- [ ] Change tabs from pill style to underline style (2px orange bottom border)
+- [ ] Fix tab font size: 14px (was 12px)
+- [ ] Fix gallery gap: 2px (already correct)
+- [ ] Fix image hover scale: 1.04 (was 1.1)
+
+---
+
+## Phase 4: GuestUploadSheet (Upload Flow)
+
+### Mục tiêu
+Update upload sheet với proper styling và missing elements.
+
+### Reference
+- `ui_kits/guest/components.jsx` — UploadSheet
+
+### Design Specs
+
+**Sheet Animation:**
+```
+animation: m-slide-up 250ms ease-out
+```
+
+**Handle:**
+```
+width: 40px, height: 4px
+background: var(--cream-200)
+borderRadius: 2
+margin: 0 auto 18px
+```
+
+**Backdrop:**
+```
+background: rgba(0,0,0,0.45)
+backdropFilter: blur(2px)
+```
+
+**Panel:**
+```
+borderRadius: 28px 28px 0 0
+padding: 20px 20px 28px
+boxShadow: 0 -12px 32px rgba(0,0,0,0.2)
+```
+
+### Step 1: Select Files
+
+**Title:** "Gửi khoảnh khắc của bạn"
+**Description:** "Chọn ảnh hoặc video — tối đa 150MB mỗi file."
+
+**Upload Zone:**
+```
+padding: 36px 20px
+background: var(--orange-50)
+border: 2px dashed var(--orange-300)
+borderRadius: 20
+textAlign: center
+cursor: pointer
+Icon: feature icon 56px with Icons.Upload size 24
+```
+
+**Skip Button:** "Bỏ qua" (ghost variant)
+
+### Step 2: Add Wish
+
+**File Previews:**
+```
+width: 72px, height: 72px
+borderRadius: 12
+border: 2px solid var(--orange-500)
+```
+
+**Textarea:**
+```
+minHeight: 80px
+borderRadius: 12
+border: 1.5px solid var(--cream-200)
+fontSize: 14
+```
+
+### Step 3: Sending
+
+**Spinner:**
+```
+width: 72px, height: 72px
+borderRadius: 50%
+background: var(--orange-50)
+color: var(--orange-500)
+animation: m-upload-ok 1s ease-in-out infinite
+Icons.Upload size 28
+```
+
+### Step 4: Success
+
+**Success Circle:**
+```
+width: 72px, height: 72px
+borderRadius: 50%
+background: #DCFCE7 (success)
+color: #15803D
+Icons.Check size 36
+```
+
+**Title:** "Gửi rồi! Đẹp lắm 🎉"
+**Subtitle:** "Ảnh của bạn đang hiển thị trên màn hình lớn."
+
+**Buttons:** "Đóng" (ghost) + "Gửi tiếp ảnh khác" (primary, flex:1)
+
+### Steps
+
+- [ ] Add handle bar (40×4px cream)
+- [ ] Add file size hint: "Tối đa 150MB"
+- [ ] Add file type hints: "JPG, PNG, MP4"
+- [ ] Add "Bỏ qua" skip button in Step 1
+- [ ] Fix file preview size: 72px (was larger)
+- [ ] Fix spinner animation: m-upload-ok 1s
+
+---
+
+## Phase 5: SocialProofBar + FloatingUploadButton
+
+### SocialProofBar Design
+
+**Container:**
+```
+display: flex
+alignItems: center
+gap: 14px
+padding: 14px 16px
+background: #fff  // SAI — hiện tại cream
+border: 1px solid var(--cream-200)
+borderRadius: 16px  // SAI — hiện tại không có radius
+```
+
+**Counter Badge:**
+```
+background: var(--orange-50)
+border: 1px solid #FFD9A8
+padding: 6px 10px
+borderRadius: 999
+fontWeight: 800, color: var(--orange-700), fontSize: 12
+LiveDot + count
+```
+
+### FloatingUploadButton
+
+**Current:** Only upload button, desktop only
+
+**Fix:** Add heart button, show on mobile
+
+**Layout:**
+```
+position: absolute, left: 16px, right: 16px, bottom: 16px
+display: flex, gap: 10
+```
+
+### Steps
+
+- [ ] Fix SocialProofBar background: #fff (was cream)
+- [ ] Add SocialProofBar borderRadius: 16px
+- [ ] Add counter badge with LiveDot
+- [ ] Show FloatingUploadButton on mobile
+- [ ] Add 2nd heart button
+
+---
+
+## Phase 6: Integration + Testing
+
+### Tasks
+- [ ] Verify all 4 states (Loading/Error/Empty/Success) in all components
+- [ ] Test responsive on 375px and 1280px
+- [ ] Test animation timings
+- [ ] Test upload flow end-to-end
+- [ ] Build verification: `npm run build`
+
+---
+
+## File Changes Summary
+
+| File | Changes |
+|------|---------|
+| `GuestJoinScreen.tsx` | Gradient, animation timing, card/input sizing, watermark |
+| `GuestEventHeader.tsx` | Hero height, gradient, status badge, greeting, date/location icons, 2 CTA buttons |
+| `GuestGalleryView.tsx` | Tab style (underline), font size, gallery hover |
+| `GuestUploadSheet.tsx` | Handle bar, file hints, spinner animation, sizing |
+| `SocialProofBar.tsx` | Background, border radius, counter badge |
+| `FloatingUploadButton.tsx` | Mobile visibility, add heart button |
+
+---
+
+## Unresolved Questions
+
+1. Desktop hero - nên dùng 320px fixed hay 60vh như hiện tại?
+2. Event type badge có cần không? (không có trong reference nhưng có trong MobilePreview)
+3. Anonymous message flow có cần keep như hiện tại không?
+4. Success state nên dùng check icon hay heart icon?
+
+---
+
+## Success Criteria
+
+- [ ] Build passes: `npm run build`
+- [ ] All animation timings match reference
+- [ ] All colors use brand tokens (warm-*, cream-*, orange-*)
+- [ ] All typography uses brand fonts (Playfair Display, Be Vietnam Pro)
+- [ ] Button shapes are pill (rounded-pill)
+- [ ] 4 states handled: Loading, Error, Empty, Success
+- [ ] Mobile responsive tested (375px)

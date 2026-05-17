@@ -1,0 +1,77 @@
+# Phase 4: Rename Pages with Page Suffix
+
+## Context Links
+- Audit report: `plans/reports/standards-260424-2055-code-standards-naming-audit.md`
+- Code standards: `docs/code-standards.md` §2
+
+## Overview
+- **Priority:** P2
+- **Current status:** Pending
+- **Brief description:** Rename 10 page files to include `Page` suffix per naming convention
+
+## Key Insights
+- Page files must be `PascalCasePage.tsx` per code standards
+- All imports referencing these files must be updated
+- Router configuration will need updates
+
+## Files to Rename
+
+| Current | New |
+|---------|-----|
+| `src/features/auth/pages/Login.tsx` | `LoginPage.tsx` |
+| `src/features/auth/pages/Register.tsx` | `RegisterPage.tsx` |
+| `src/features/events/pages/host/Dashboard.tsx` | `DashboardPage.tsx` |
+| `src/features/events/pages/host/EventDetail.tsx` | `EventDetailPage.tsx` |
+| `src/features/events/pages/host/EventNew.tsx` | `EventNewPage.tsx` |
+| `src/features/events/pages/host/EventLiveshow.tsx` | `EventLiveshowPage.tsx` |
+| `src/features/events/pages/host/EventModeration.tsx` | `EventModerationPage.tsx` |
+| `src/features/events/pages/host/EventSetup.tsx` | `EventSetupPage.tsx` |
+| `src/features/events/pages/guest/EventPublic.tsx` | `EventPublicPage.tsx` |
+| `src/features/payment/pages/Payment.tsx` | `PaymentPage.tsx` |
+
+## Implementation Steps
+
+### Step 1: Find all imports
+For each file, find all places that import it using Grep.
+
+### Step 2: Rename file
+Use git mv or direct rename via file system.
+
+### Step 3: Update all imports
+Run Grep to find all imports and update them.
+
+### Step 4: Update router
+Check `App.tsx` or router config for route definitions using these pages.
+
+## Files with imports to update (need verification)
+
+Likely locations:
+- `src/app/App.tsx` — router definitions
+- `src/features/*/index.ts` — barrel exports
+- Test files referencing these pages
+
+## Todo List
+- [ ] Rename Login.tsx → LoginPage.tsx + update imports
+- [ ] Rename Register.tsx → RegisterPage.tsx + update imports
+- [ ] Rename Dashboard.tsx → DashboardPage.tsx + update imports
+- [ ] Rename EventDetail.tsx → EventDetailPage.tsx + update imports
+- [ ] Rename EventNew.tsx → EventNewPage.tsx + update imports
+- [ ] Rename EventLiveshow.tsx → EventLiveshowPage.tsx + update imports
+- [ ] Rename EventModeration.tsx → EventModerationPage.tsx + update imports
+- [ ] Rename EventSetup.tsx → EventSetupPage.tsx + update imports
+- [ ] Rename EventPublic.tsx → EventPublicPage.tsx + update imports
+- [ ] Rename Payment.tsx → PaymentPage.tsx + update imports
+- [ ] Run build to verify
+
+## Success Criteria
+- All page files renamed correctly
+- All imports updated
+- Router still works correctly
+- Build passes with 0 errors
+
+## Risk Assessment
+- **Medium** — many files reference these pages
+- **Mitigation:** Grep all references first, update systematically
+
+## Next Steps
+- Phase 5: Move hardcoded URLs to config (after renames complete)

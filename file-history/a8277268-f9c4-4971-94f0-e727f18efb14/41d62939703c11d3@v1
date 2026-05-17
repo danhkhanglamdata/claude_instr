@@ -1,0 +1,121 @@
+# Backend Requirements & FE↔BE Alignment
+
+**Last Updated:** 2026-05-14
+**Source of truth for API contract:** `./backend-api-spec.md`
+**Source of truth for DB schema:** `./db-schema.md`
+
+## Overview
+
+Backend is Spring Boot 3 (Java, Maven), located at `./backend/` (git branch `tuantd`).
+Frontend expects a specific API contract — BE must conform to it.
+
+## Implementation Status (2026-05-14)
+
+| Module | Status | Notes |
+|--------|--------|-------|
+| Auth (login/logout/JWT/OTP) | ✅ Done | Needs email-field alignment |
+| User management (CRUD, avatar) | ✅ Done | Missing `email`, `plan` fields |
+| Media upload (R2 presigned URL) | ✅ Partial | Missing confirm step |
+| Redis, Email (Resend), Rate limiting | ✅ Done | |
+| Event CRUD | ❌ Empty stub | Priority 1 |
+| Occasions (= EventAlbum) | ❌ Empty stub | Priority 1 |
+| Comment/moderation | ❌ Empty stub | Priority 2 |
+| SSE live stream | ❌ Not started | Priority 2 |
+| Export jobs | ❌ Not started | Phase 2 |
+| Plan/subscription system | ❌ Not started | Phase 2 |
+
+---
+
+## Known Mismatches — MUST FIX before FE↔BE integration
+
+| # | Area | FE Expects | BE Current | Action |
+|---|------|-----------|------------|--------|
+| 1 | **URL prefix** | `/api/...` | `/api/v1/...` | Decide once: align BE to `/api/` OR update FE `endpoints.ts` — enforce everywhere |
+| 2 | **Login field** | `{ email, password }` | `{ username, password }` | BE must accept `email` as login identifier |
+| 3 | **User model** | `{ id, email, full_name, avatar_url, plan }` | Missing `email`, `plan` | Add to `User` entity + DB migration |
+| 4 | **Album naming** | `occasions` | `EventAlbum` entity | Rename to `occasions` as canonical term |
+| 5 | **Upload flow** | 2-step: presign → confirm | 1-step presign only | Add `POST /api/occasions/:id/upload/confirm` |
+| 6 | **Guest session** | `X-Session-ID` header + `memoraize_guest_sid` cookie | `uploadToken` cookie only | Align guest identity mechanism |
+| 7 | **SSE live stream** | `GET /api/e/:eventId/liveshow/media/stream` | Not implemented | Implement SSE endpoint |
+| 8 | **Export jobs** | `POST /api/events/:id/export` + status polling | Not implemented | Phase 2 |
+| 9 | **User plan field** | `'free' \| 'event' \| 'business'` | Not in User entity | Add `plan` field to User |
+
+---
+
+## API Contract (FE-defined, BE must implement)
+
+Full spec: `./backend-api-spec.md` | DB mapping: `./api-database-mapping.md`
+
+```
+# Auth
+POST   /api/auth/login              { email, password }
+POST   /api/auth/register           { email, password, full_name }
+POST   /api/auth/logout
+POST   /api/auth/refresh
+POST   /api/auth/forgot-password    { email }
+POST   /api/auth/verify-reset-code  { email, code }
+POST   /api/auth/reset-password     { token, new_password }
+POST   /api/auth/change-password    { old_password, new_password }
+
+# Events (Host — requires auth)
+GET    /api/events
+POST   /api/events
+GET    /api/events/:id
+PATCH  /api/events/:id
+DELETE /api/events/:id
+GET    /api/events/:id/permissions
+GET    /api/events/:id/stats
+GET    /api/events/:id/qr
+
+# Guest access (public)
+GET    /api/e/:code
+
+# Occasions
+GET    /api/occasions/:id/media
+POST   /api/occasions/:id/upload/presign
+POST   /api/occasions/:id/upload/confirm
+
+# Media moderation (Host only)
+PATCH  /api/media/:id/approve
+PATCH  /api/media/:id/reject
+DELETE /api/media/:id
+
+# SSE live
+GET    /api/e/:eventId/liveshow/media/stream   (text/event-stream)
+
+# Export (Phase 2)
+POST   /api/events/:id/export
+GET    /api/exports/:jobId/status
+```
+
+---
+
+## Canonical Data Models
+
+Both FE and BE must use these shapes. Full schema: `./db-schema.md`
+
+```
+User:     { id, email, full_name, avatar_url, plan: 'free'|'event'|'business' }
+Event:    { id, host_id, title, subtitle, slug, event_type, cover_image_url,
+            status, starts_at, location, is_public, access_password,
+            settings{JSONB}, qr_scan_count, occasions[], created_at, updated_at }
+Occasion: { id, event_id, name, is_default, media_count }
+Media:    { id, event_id, occasion_id, type, r2_url, thumbnail_url, mime_type,
+            file_size_bytes, width, height, display_name, moderation_status, uploaded_at }
+```
+
+---
+
+## Integration Checklist
+
+Before switching FE from mock mode to real API:
+
+- [ ] URL prefix decision finalized and applied consistently
+- [ ] Login accepts `email` field
+- [ ] `User` entity has `email`, `full_name`, `plan` + DB migration applied
+- [ ] `Event` CRUD fully implemented
+- [ ] `Occasion` service + controller implemented (with correct naming)
+- [ ] Upload confirm endpoint exists
+- [ ] Guest session mechanism aligned with FE
+- [ ] CORS allows FE origin (`localhost:3000` dev + production domain)
+- [ ] Swagger updated to reflect actual endpoints

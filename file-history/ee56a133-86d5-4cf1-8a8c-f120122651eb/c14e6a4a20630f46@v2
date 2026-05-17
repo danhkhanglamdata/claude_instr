@@ -1,0 +1,96 @@
+import React from 'react';
+import { Link } from 'react-router-dom';
+import { Copy, Play, ExternalLink } from 'lucide-react';
+import { toast } from 'react-hot-toast';
+import { Button } from '../../../../../components/ui/Button';
+import { Event } from '../../../../../types';
+import { LiveSlideshow, MediaItem } from '../../LiveSlideshow';
+import { APP_DOMAIN } from '../../../../../config/external-urls';
+
+interface PhotoWallCardProps {
+  event: Event;
+  mediaItems: MediaItem[];
+}
+
+export function PhotoWallCard({ event, mediaItems }: PhotoWallCardProps) {
+  const liveshowUrl = `${window.location.origin}/liveshow/${event.id}`;
+  const displayUrl = `${APP_DOMAIN}/s/${event.qr_short_code ?? event.id}`;
+
+  const handleCopy = () => {
+    navigator.clipboard.writeText(liveshowUrl).catch(() => {});
+    toast.success('Đã copy link! 🔗');
+  };
+
+  return (
+    <div className="bg-white rounded-card border border-cream-200 shadow-card p-8 space-y-6">
+      <div>
+        <h3 className="text-[22px] font-black text-warm-900 mb-2">Photo Wall của bạn</h3>
+        <p className="text-[13px] text-warm-600 leading-relaxed">
+          Mọi ảnh upload lên album tự động xuất hiện trên Photo Wall. Kết nối máy chiếu hoặc TV để hiển thị.
+        </p>
+      </div>
+
+      {/* Link row */}
+      <div className="flex gap-2">
+        <div className="flex-1 bg-cream-50 h-12 px-4 flex items-center rounded-card-sm border border-cream-200 font-mono text-[13px] text-warm-600 truncate">
+          {displayUrl}
+        </div>
+        <button
+          onClick={handleCopy}
+          className="w-12 h-12 flex-shrink-0 flex items-center justify-center bg-cream-50 border border-cream-200 rounded-card-sm hover:bg-cream-100 transition-colors text-warm-600"
+        >
+          <Copy className="w-4 h-4" />
+        </button>
+        <Link to={`/liveshow/${event.id}`} target="_blank" rel="noreferrer">
+          <Button variant="primary" className="h-12 px-6 rounded-card-sm font-black">
+            Mở
+          </Button>
+        </Link>
+      </div>
+
+      {/* TV frame with LiveSlideshow — desktop only */}
+      <div className="hidden md:block">
+        <div className="relative rounded-[2rem] overflow-hidden border-[5px] border-stone-800 shadow-2xl bg-black aspect-video group">
+          <LiveSlideshow
+            eventTitle={event.title}
+            qrCodeUrl={null}
+            initialMedia={mediaItems}
+            isPreview={true}
+            isStandalone={false}
+            showQrCode={false}
+            hideSideImages={false}
+            isTickerEnabled={false}
+            layout={event.settings?.liveshow_style ?? 'bento'}
+            slideSpeed={event.settings?.liveshow_speed ?? 4}
+          />
+
+          {/* Hover overlay — open fullscreen liveshow */}
+          <Link
+            to={`/liveshow/${event.id}`}
+            target="_blank"
+            rel="noreferrer"
+            className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-black/20"
+          >
+            <div className="flex items-center gap-2 bg-white/90 backdrop-blur-sm px-5 py-2.5 rounded-pill shadow-modal text-[13px] font-black text-warm-900">
+              <Play className="w-4 h-4 text-orange-500 fill-orange-500" />
+              Mở toàn màn hình
+            </div>
+          </Link>
+        </div>
+      </div>
+
+      {/* Mobile-only open button */}
+      <div className="md:hidden">
+        <Link to={`/liveshow/${event.id}`} target="_blank" rel="noreferrer" className="block">
+          <Button
+            variant="outline"
+            className="w-full rounded-pill border-cream-200 text-warm-900"
+            leftIcon={<ExternalLink className="w-4 h-4" />}
+          >
+            Mở Liveshow toàn màn hình
+          </Button>
+        </Link>
+      </div>
+    </div>
+  );
+}

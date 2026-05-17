@@ -1,0 +1,669 @@
+# Phase 03 — Auth API
+
+## Context Links
+- Plan overview: [plan.md](./plan.md)
+- Depends on: Phase 01 (project setup), Phase 02 (users + refresh_tokens tables)
+
+## Overview
+- **Priority:** P1
+- **Status:** pending
+- **Effort:** 7h (expanded from 5h for OAuth2 + email flows)
+- **Description:** Full auth system — JWT access token (15min) + refresh token (7d, hashed in DB), Google OAuth2 social login, email verification, password reset, Spring Security 6 filter chain.
+
+---
+
+## Key Decisions
+
+| Decision | Choice | Reason |
+|----------|--------|--------|
+| JWT library | `io.jsonwebtoken:jjwt 0.12.x` | Lightweight, no overkill |
+| JWT algorithm | HS256, 256-bit secret | Sufficient for single-service |
+| Refresh token | Opaque UUID, SHA-256 hash in DB | XSS-safe httpOnly cookie |
+| OAuth2 | Spring Security OAuth2 Client | Zero boilerplate flow |
+| Password hash | BCrypt cost 12 | ~250ms/hash, adequate |
+| Email | JavaMailSender, SMTP | Provider-agnostic |
+| Email token storage | Raw UUID in `users` table | KISS: 1 token/user, server-DB only |
+
+---
+
+## Part A — Email/Password Auth
+
+### Endpoints
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| POST | `/api/auth/register` | public | Register new user |
+| POST | `/api/auth/login` | public | Login with email+password |
+| POST | `/api/auth/logout` | Bearer | Revoke refresh token |
+| POST | `/api/auth/refresh` | cookie/body | Rotate refresh token |
+
+### Request / Response contracts
+
+#### POST /api/auth/register
+```
+Request body:
+{
+  "email": "user@example.com",        // @Email, not blank
+  "password": "Abc12345",             // @Size(min=8, max=128)
+  "displayName": "Nguyen Van A"       // @NotBlank, @Size(max=120)
+}
+
+Response 201:
+{
+  "success": true,
+  "data": {
+    "user": { "id", "email", "displayName", "avatarUrl", "plan", "emailVerifiedAt" },
+    "accessToken": "eyJ...",
+    "refreshToken": "uuid-raw"         // also set as httpOnly cookie
+  }
+}
+
+Errors:
+  409 CONFLICT — email already registered
+  400 VALIDATION_ERROR — missing fields / password too short
+```
+
+#### POST /api/auth/login
+```
+Request body:
+{
+  "email": "user@example.com",
+  "password": "Abc12345"
+}
+
+Response 200:
+{
+  "success": true,
+  "data": {
+    "user": { "id", "email", "displayName", "avatarUrl", "plan", "emailVerifiedAt" },
+    "accessToken": "eyJ...",
+    "refreshToken": "uuid-raw"
+  }
+}
+
+Errors:
+  401 UNAUTHENTICATED — wrong password OR email not found (same message, no enumeration)
+```
+
+#### POST /api/auth/refresh
+```
+Reads refresh token from:
+  1. httpOnly cookie "refresh_token"
+  2. OR body { "refreshToken": "..." } as fallback
+
+Response 200:
+{
+  "success": true,
+  "data": {
+    "accessToken": "eyJ...",
+    "refreshToken": "new-uuid"         // old refresh REVOKED
+  }
+}
+
+Errors:
+  401 — expired, revoked, not found
+```
+
+#### POST /api/auth/logout
+```
+Headers: Authorization: Bearer <access_token>
+Body: optional { "refreshToken": "..." }  // if cookie unavailable
+
+Response 204 (no body)
+Side effect: revokes refresh token, clears cookie
+```
+
+### JWT structure
+```
+Header: { "alg": "HS256", "typ": "JWT" }
+Payload: {
+  "sub": "uuid-user-id",
+  "email": "user@example.com",
+  "plan": "event",
+  "ver": 1,                            // JWT_KEY_VERSION — bump to revoke all sessions
+  "iat": 1700000000,
+  "exp": 1700000900                    // iat + 15min
+}
+```
+
+### Refresh token strategy
+```
+Issue:
+  raw = UUID.randomUUID().toString()
+  hash = hex(SHA-256(raw))
+  DB: INSERT refresh_tokens(user_id, token_hash, expires_at=now+7d, user_agent, ip)
+  Client receives: raw value only once
+
+Rotate (on /refresh call):
+  hash = hex(SHA-256(received))
+  DB: find by token_hash WHERE revoked_at IS NULL AND expires_at > NOW()
+  if not found → 401
+  revoke old: UPDATE SET revoked_at = NOW()
+  issue new raw + new DB row
+  return new raw
+
+Reuse detection:
+  If old revoked token is used → throw 401 (already revoked_at IS NOT NULL)
+  Future v2: on reuse → revoke ALL tokens for user (stolen token protection)
+```
+
+### httpOnly Cookie settings
+```java
+ResponseCookie.from("refresh_token", rawToken)
+  .httpOnly(true)
+  .secure(isProduction)           // true in prod, false in dev
+  .sameSite("Strict")
+  .path("/api/auth")              // scoped to auth path only
+  .maxAge(Duration.ofDays(7))
+  .build()
+```
+
+---
+
+## Part B — Google OAuth2 Login
+
+### Why Spring OAuth2 Client
+Spring Security's `spring-boot-starter-oauth2-client` handles the full authorization code flow — no manual HTTP calls to Google needed. We only customize the success handler.
+
+### Flow (step by step)
+
+```
+1. Frontend: redirect to GET /api/auth/oauth2/google
+   └─ Spring Security redirects browser to:
+      https://accounts.google.com/o/oauth2/v2/auth
+        ?client_id={GOOGLE_CLIENT_ID}
+        &redirect_uri=http://localhost:8080/api/auth/oauth2/callback/google
+        &scope=openid email profile
+        &response_type=code
+        &state={csrf_state}
+
+2. User consents on Google → Google redirects to:
+   GET /api/auth/oauth2/callback/google?code=xxx&state=xxx
+
+3. Spring Security exchanges code → access_token via:
+   POST https://oauth2.googleapis.com/token
+
+4. Spring Security calls:
+   GET https://www.googleapis.com/oauth2/v3/userinfo
+   Returns: { sub, email, name, picture, email_verified }
+
+5. Our OAuth2SuccessHandler.onAuthenticationSuccess():
+   a. Extract email, sub (provider_id), name, picture from OidcUser
+   b. Lookup user by email:
+      - Found, provider=LOCAL → link Google (set provider_id, keep password)
+      - Found, provider=GOOGLE → login (update avatar if null)
+      - Not found → auto-register (provider=GOOGLE, no password, email_verified_at=NOW())
+   c. Issue our JWT + refresh token (same as email/password login)
+   d. Redirect to: ${FRONTEND_BASE_URL}/auth/callback#access_token=...&refresh_token=...
+
+6. Frontend reads hash fragment, stores tokens
+```
+
+### Endpoints
+```
+GET /api/auth/oauth2/google
+  └─ Triggers OAuth2 authorization redirect (handled by Spring Security auto-config)
+     Security config: .oauth2Login(o -> o.authorizationEndpoint(a -> a.baseUri("/api/auth/oauth2")))
+
+GET /api/auth/oauth2/callback/google
+  └─ Handled by Spring Security internally, delegates to OAuth2SuccessHandler
+```
+
+### New files needed for OAuth2
+```
+com.memoraize.auth.oauth2/
+├── OAuth2SuccessHandler.java      — AuthenticationSuccessHandler impl
+├── OAuth2FailureHandler.java      — AuthenticationFailureHandler impl
+└── GoogleOAuth2UserInfo.java      — helper to extract fields from OidcUser/OAuth2User
+```
+
+### OAuth2SuccessHandler logic (pseudocode)
+```java
+@Component
+public class OAuth2SuccessHandler implements AuthenticationSuccessHandler {
+
+  @Override
+  public void onAuthenticationSuccess(req, res, auth) {
+    OidcUser oidcUser = (OidcUser) auth.getPrincipal();
+
+    String email    = oidcUser.getEmail();
+    String name     = oidcUser.getFullName();
+    String picture  = oidcUser.getPicture();
+    String googleId = oidcUser.getSubject();   // Google "sub" claim
+
+    User user = userRepository.findByEmail(email).map(existing -> {
+      if (existing.getProviderId() == null) {
+        existing.setProviderId(googleId);
+        existing.setProvider(Provider.GOOGLE);    // link account
+      }
+      if (existing.getAvatarUrl() == null) existing.setAvatarUrl(picture);
+      return userRepository.save(existing);
+    }).orElseGet(() ->
+      userRepository.save(User.builder()
+        .email(email)
+        .displayName(name != null ? name : email.split("@")[0])
+        .avatarUrl(picture)
+        .provider(Provider.GOOGLE)
+        .providerId(googleId)
+        .emailVerifiedAt(Instant.now())        // Google already verified
+        .plan(PlanType.FREE)
+        .build())
+    );
+
+    String accessToken  = jwtService.issueAccess(user);
+    String refreshRaw   = refreshTokenService.issue(user, req);
+    cookieUtils.setRefreshCookie(res, refreshRaw);
+
+    String redirect = props.frontendBaseUrl()
+        + "/auth/callback#access_token=" + accessToken
+        + "&refresh_token=" + refreshRaw;
+    res.sendRedirect(redirect);
+  }
+}
+```
+
+### SecurityConfig additions for OAuth2
+```java
+.oauth2Login(oauth2 -> oauth2
+    .authorizationEndpoint(a -> a.baseUri("/api/auth/oauth2"))
+    .redirectionEndpoint(r -> r.baseUri("/api/auth/oauth2/callback/*"))
+    .successHandler(oauth2SuccessHandler)
+    .failureHandler(oauth2FailureHandler)
+)
+```
+
+### OAuth2FailureHandler
+```java
+// On Google consent cancel / error → redirect to frontend error page
+res.sendRedirect(props.frontendBaseUrl() + "/auth/error?reason=oauth2_failed");
+```
+
+---
+
+## Part C — Email Verification
+
+### Why required
+After email/password register, `email_verified_at` is NULL. Unverified users can still log in but certain features should prompt re-verification in future.
+
+### Flow
+```
+Register → send email with link → user clicks → account verified
+
+1. POST /api/auth/register
+   → generate UUID token, set email_verification_token + expires (now + 24h)
+   → send email: "Xác nhận email của bạn"
+     link: ${FRONTEND_BASE_URL}/verify-email?token={uuid}
+
+2. Frontend GET /verify-email?token=... → calls:
+   POST /api/auth/verify-email  { "token": "uuid" }
+   → find user WHERE email_verification_token = ? AND email_verification_expires_at > NOW()
+   → set email_verified_at = NOW(), clear token + expiry
+   → Response 200 { "success": true, "data": { "email": "..." } }
+   Error: 400 INVALID_TOKEN — not found or expired
+
+3. POST /api/auth/resend-verification  { "email": "..." }
+   → find user, if already verified → 400 ALREADY_VERIFIED
+   → generate new token (overwrite old), send email again
+   → Response 200 (same response regardless of whether email exists — no enumeration)
+   Rate-limit: max 3 sends/hour per email (in-memory or DB count)
+```
+
+### Endpoints
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| POST | `/api/auth/verify-email` | public | Verify email with token |
+| POST | `/api/auth/resend-verification` | public | Resend verification email |
+| POST | `/api/auth/forgot-password` | public | Request password reset |
+| POST | `/api/auth/reset-password` | public | Reset password with token |
+
+---
+
+## Part D — Password Reset
+
+### Flow
+```
+1. POST /api/auth/forgot-password  { "email": "user@example.com" }
+   → find user (if not found, do nothing — no enumeration)
+   → generate UUID token, set password_reset_token + expires (now + 1h)
+   → send email: "Đặt lại mật khẩu"
+     link: ${FRONTEND_BASE_URL}/reset-password?token={uuid}
+   → Response 200 { "success": true, "data": { "message": "Email sent if account exists" } }
+
+2. Frontend GET /reset-password?token=... → calls:
+   POST /api/auth/reset-password
+   {
+     "token": "uuid",
+     "newPassword": "NewAbc1234"   // @Size(min=8, max=128)
+   }
+   → find user WHERE password_reset_token = ? AND password_reset_expires_at > NOW()
+   → bcrypt encode newPassword, save
+   → clear token + expiry
+   → revoke ALL refresh tokens for user (force re-login everywhere)
+   → Response 200 { "success": true, "data": { "message": "Password updated" } }
+   Error: 400 INVALID_TOKEN — expired or not found
+```
+
+---
+
+## Part E — Email Templates
+
+Email service sends HTML emails. Templates stored as classpath resources.
+
+### Template files
+```
+backend/src/main/resources/email/
+├── verification.html     — subject: "Xác nhận email — Memoraize"
+└── password-reset.html   — subject: "Đặt lại mật khẩu — Memoraize"
+```
+
+### Template variables (simple string replacement, no Thymeleaf needed)
+```
+verification.html:
+  {{displayName}}   → user's name
+  {{verifyLink}}    → ${FRONTEND_BASE_URL}/verify-email?token={token}
+  {{expiryHours}}   → 24
+
+password-reset.html:
+  {{displayName}}
+  {{resetLink}}     → ${FRONTEND_BASE_URL}/reset-password?token={token}
+  {{expiryHours}}   → 1
+```
+
+### EmailService logic
+```java
+@Service
+public class EmailService {
+  private final JavaMailSender mailSender;
+  private final AppProperties props;
+
+  // Load template from classpath, replace {{placeholders}}, send MimeMessage
+  @Async
+  public void sendVerification(User user, String token) { ... }
+
+  @Async
+  public void sendPasswordReset(User user, String token) { ... }
+
+  // Dev mode: if mail.enabled=false → log email content to console instead
+  private boolean isMailEnabled() { return props.mail().enabled(); }
+}
+```
+
+---
+
+## All Files to Create
+
+### Entities
+| File | Purpose |
+|------|---------|
+| `auth/entity/User.java` | `@Entity`, all columns from V001 |
+| `auth/entity/PlanType.java` | enum: FREE, EVENT, BUSINESS with `@JsonValue` lowercase |
+| `auth/entity/Provider.java` | enum: LOCAL, GOOGLE |
+| `auth/entity/RefreshToken.java` | `@Entity`, token_hash, expires_at, revoked_at, user_agent, ip_address |
+
+### Repositories
+| File | Key methods |
+|------|-------------|
+| `auth/repository/UserRepository.java` | `findByEmail`, `existsByEmail`, `findByEmailVerificationToken`, `findByPasswordResetToken`, `findByProviderAndProviderId` |
+| `auth/repository/RefreshTokenRepository.java` | `findByTokenHash`, `revokeAllByUserId`, `findByTokenHashAndRevokedAtIsNullAndExpiresAtAfter` |
+
+### DTOs (all Java records with Jakarta Validation)
+| File | Fields |
+|------|--------|
+| `auth/dto/LoginRequest.java` | `@Email String email`, `@NotBlank String password` |
+| `auth/dto/RegisterRequest.java` | `@Email String email`, `@Size(min=8,max=128) String password`, `@NotBlank @Size(max=120) String displayName` |
+| `auth/dto/AuthResponse.java` | `UserDto user`, `String accessToken`, `String refreshToken` |
+| `auth/dto/UserDto.java` | `UUID id`, `String email`, `String displayName`, `String avatarUrl`, `PlanType plan`, `Instant emailVerifiedAt` |
+| `auth/dto/RefreshRequest.java` | `String refreshToken` (optional body fallback) |
+| `auth/dto/VerifyEmailRequest.java` | `@NotBlank String token` |
+| `auth/dto/ResendVerificationRequest.java` | `@Email String email` |
+| `auth/dto/ForgotPasswordRequest.java` | `@Email String email` |
+| `auth/dto/ResetPasswordRequest.java` | `@NotBlank String token`, `@Size(min=8,max=128) String newPassword` |
+
+### Services
+| File | Responsibility |
+|------|---------------|
+| `auth/JwtService.java` | `issueAccess(User)`, `parse(String token) → AuthenticatedUser`, handle expired/tampered |
+| `auth/RefreshTokenService.java` | `issue(User, req)`, `rotate(rawToken, req)`, `revoke(rawToken)`, `revokeAllForUser(userId)` |
+| `auth/AuthService.java` | Orchestrates register/login/logout/refresh flows |
+| `auth/EmailVerificationService.java` | `sendVerification(user)`, `verifyToken(token)`, `resendVerification(email)` |
+| `auth/PasswordResetService.java` | `sendReset(email)`, `resetPassword(token, newPassword)` |
+| `auth/EmailService.java` | Template loading + JavaMailSender, `@Async`, dev-mode logging |
+
+### Security
+| File | Responsibility |
+|------|---------------|
+| `auth/security/JwtAuthFilter.java` | `OncePerRequestFilter`: extract Bearer → parse → set SecurityContext |
+| `auth/security/AuthenticatedUser.java` | Record: `UUID id`, `String email`, `PlanType plan` — used as `Authentication.getPrincipal()` |
+| `auth/security/CurrentUser.java` | `@AuthenticationPrincipal` shortcut annotation |
+| `auth/security/JsonAuthEntryPoint.java` | 401 JSON response: `{"success":false,"error":{"code":"UNAUTHENTICATED"}}` |
+| `auth/security/JsonAccessDeniedHandler.java` | 403 JSON response |
+| `auth/oauth2/OAuth2SuccessHandler.java` | Google callback → issue JWT + redirect |
+| `auth/oauth2/OAuth2FailureHandler.java` | OAuth2 error → redirect to frontend error page |
+| `auth/oauth2/GoogleOAuth2UserInfo.java` | Extract `email`, `name`, `picture`, `sub` from `OidcUser` |
+
+### Controllers
+| File | Endpoints |
+|------|-----------|
+| `auth/AuthController.java` | POST register, login, logout, refresh |
+| `auth/EmailAuthController.java` | POST verify-email, resend-verification, forgot-password, reset-password |
+
+### Config
+| File | Responsibility |
+|------|---------------|
+| `config/SecurityConfig.java` | Filter chain: JWT filter, OAuth2 login, public matchers, exception handlers |
+| `config/PasswordConfig.java` | `BCryptPasswordEncoder` bean (cost=12) |
+
+### Mapper
+| File | Responsibility |
+|------|---------------|
+| `auth/mapper/UserMapper.java` | MapStruct: `User → UserDto` |
+
+### Email templates (resources)
+| File | Content |
+|------|---------|
+| `resources/email/verification.html` | HTML email with {{displayName}}, {{verifyLink}}, {{expiryHours}} |
+| `resources/email/password-reset.html` | HTML email with {{displayName}}, {{resetLink}}, {{expiryHours}} |
+
+---
+
+## SecurityConfig filter chain (complete)
+
+```java
+@Bean
+public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    return http
+        .csrf(c -> c.disable())
+        .cors(c -> c.configurationSource(corsSource))
+        .sessionManagement(s -> s.sessionCreationPolicy(STATELESS))
+        .authorizeHttpRequests(a -> a
+            .requestMatchers(
+                "/api/auth/**",          // login, register, oauth2, email flows
+                "/api/e/**",             // public event lookup + SSE
+                "/api/occasions/*/upload/**",  // guest upload
+                "/actuator/health"
+            ).permitAll()
+            .requestMatchers("/api/**").authenticated()
+            .anyRequest().permitAll()
+        )
+        .oauth2Login(oauth2 -> oauth2
+            .authorizationEndpoint(a -> a.baseUri("/api/auth/oauth2"))
+            .redirectionEndpoint(r -> r.baseUri("/api/auth/oauth2/callback/*"))
+            .successHandler(oauth2SuccessHandler)
+            .failureHandler(oauth2FailureHandler)
+        )
+        .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)
+        .exceptionHandling(e -> e
+            .authenticationEntryPoint(jsonAuthEntryPoint)
+            .accessDeniedHandler(jsonAccessDeniedHandler)
+        )
+        .build();
+}
+```
+
+---
+
+## Implementation Steps (numbered, ordered)
+
+1. **PlanType enum** — values: FREE, EVENT, BUSINESS. `@JsonValue` returns lowercase string.
+2. **Provider enum** — values: LOCAL, GOOGLE.
+3. **User entity** — all columns from V001. Annotate: `@Table(name="users")`, `@Column` for snake_case mapping, `@Enumerated(STRING)` on plan + provider. Extends `Auditable`. Note: `passwordHash` is nullable (Google users).
+4. **RefreshToken entity** — all columns from V001 refresh_tokens. FK `@ManyToOne(fetch=LAZY)` to User.
+5. **UserRepository** — all findBy* methods listed above. Key: `findByEmailIgnoreCase` not needed (CITEXT handles this at DB level).
+6. **RefreshTokenRepository** — `findByTokenHashAndRevokedAtIsNullAndExpiresAtAfter(String hash, Instant now)` for single-query validation.
+7. **All DTOs** — Java records with `@JsonProperty` if needed. Keep under 20 lines each.
+8. **UserMapper** — MapStruct interface, `@Mapper(componentModel="spring")`.
+9. **PasswordConfig** — `@Bean BCryptPasswordEncoder passwordEncoder() { return new BCryptPasswordEncoder(12); }`.
+10. **JwtService**:
+    ```java
+    // Signing key from props.jwt().secret() as bytes → HMAC-SHA256
+    String issueAccess(User user)
+    // Verify + parse claims → AuthenticatedUser
+    AuthenticatedUser parse(String token)
+    // Wrap in try/catch: ExpiredJwtException → UnauthorizedException("Token expired")
+    //                     MalformedJwtException/SignatureException → UnauthorizedException("Invalid token")
+    ```
+    Cache the key `Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8))` as a field.
+11. **RefreshTokenService**:
+    ```java
+    String issue(User user, HttpServletRequest req)   // returns raw UUID
+    User rotate(String rawToken, HttpServletRequest req) // throws 401 if invalid
+    void revoke(String rawToken)
+    void revokeAllForUser(UUID userId)
+    ```
+    Hash: `MessageDigest.getInstance("SHA-256")` → hex-encode bytes.
+12. **AuthCookieUtils** — helper to build/clear `ResponseCookie` (keeps AuthController thin).
+13. **AuthService** — orchestrates login/register/logout/refresh. On register: `EmailVerificationService.sendVerification(user)` async.
+14. **AuthController** — thin wrapper. On response: set cookie via `res.addHeader("Set-Cookie", cookie.toString())`.
+15. **EmailService** — load HTML from classpath `email/verification.html`, replace `{{key}}` placeholders, send `MimeMessage`. If `props.mail().enabled() == false` → `log.info("DEV EMAIL: {}", content)`.
+16. **EmailVerificationService** — generate token, save to user, call `EmailService.sendVerification()`. Verify: query `findByEmailVerificationToken(token)` → check expiry → clear fields → save.
+17. **PasswordResetService** — same pattern as email verification but for reset. On success: call `refreshTokenService.revokeAllForUser(user.getId())`.
+18. **EmailAuthController** — verify-email, resend-verification, forgot-password, reset-password endpoints.
+19. **JwtAuthFilter** — extract `Authorization: Bearer <token>`, call `jwtService.parse(token)`, create `UsernamePasswordAuthenticationToken(principal, null, authorities)`, set in `SecurityContextHolder`.
+20. **JsonAuthEntryPoint** + **JsonAccessDeniedHandler** — write JSON `ApiResponse.error(...)` directly to response.
+21. **OAuth2SuccessHandler** — full logic as described in Part B.
+22. **OAuth2FailureHandler** — redirect to frontend error page.
+23. **SecurityConfig** — full chain as shown in section above.
+24. **Email HTML templates** — create both templates with brand-consistent design (Vietnamese copy, orange CTA button, Memoraize logo text).
+
+---
+
+## Todo List
+
+### Core auth
+- [ ] PlanType enum + Provider enum
+- [ ] User entity (all V001 fields)
+- [ ] RefreshToken entity
+- [ ] UserRepository + RefreshTokenRepository
+- [ ] All DTOs (10 files)
+- [ ] UserMapper (MapStruct)
+- [ ] PasswordConfig (BCrypt bean)
+- [ ] JwtService + JwtServiceTest
+- [ ] AuthCookieUtils
+- [ ] RefreshTokenService + RefreshTokenServiceTest
+- [ ] AuthService + AuthServiceTest
+- [ ] AuthController
+
+### Google OAuth2
+- [ ] GoogleOAuth2UserInfo
+- [ ] OAuth2SuccessHandler
+- [ ] OAuth2FailureHandler
+
+### Email auth
+- [ ] Email HTML templates (verification + password-reset)
+- [ ] EmailService (with dev-mode log fallback)
+- [ ] EmailVerificationService + test
+- [ ] PasswordResetService + test
+- [ ] EmailAuthController
+
+### Security wiring
+- [ ] JwtAuthFilter
+- [ ] AuthenticatedUser record + CurrentUser annotation
+- [ ] JsonAuthEntryPoint + JsonAccessDeniedHandler
+- [ ] SecurityConfig (full chain with oauth2Login)
+
+### Tests
+- [ ] JwtServiceTest (roundtrip, expired, tampered)
+- [ ] RefreshTokenServiceTest (rotation, reuse detection)
+- [ ] AuthServiceTest (register dup, login wrong password)
+- [ ] EmailVerificationServiceTest (verify, expired token)
+- [ ] PasswordResetServiceTest (reset, revokes all tokens)
+- [ ] AuthControllerIT (full flow end-to-end with Testcontainers)
+- [ ] OAuth2 flow: manual smoke test (cannot easily unit-test Google redirect)
+
+---
+
+## Success Criteria
+
+- `POST /api/auth/register` → 201 + token pair + verification email logged in dev console
+- Duplicate email → 409
+- `POST /api/auth/login` with wrong password → 401 (same message as "user not found")
+- `POST /api/auth/refresh` with rotated-away token → 401
+- `POST /api/auth/logout` → 204, cookie cleared, DB row revoked
+- `GET /api/auth/oauth2/google` → redirects to Google (manual test)
+- OAuth2 callback with valid code → issues JWT + redirect to `${FRONTEND_BASE_URL}/auth/callback#...`
+- `POST /api/auth/verify-email` with valid token → 200, user.email_verified_at set
+- `POST /api/auth/verify-email` with expired token → 400 INVALID_TOKEN
+- `POST /api/auth/forgot-password` with unknown email → 200 (no enumeration)
+- `POST /api/auth/reset-password` → password updated, all refresh tokens revoked
+- `GET /api/events` with no token → 401 JSON (`{"success":false,"error":{"code":"UNAUTHENTICATED"}}`)
+- All auth unit + integration tests pass
+
+---
+
+## Test Matrix
+
+| Test | Type | Verifies |
+|------|------|---------|
+| `JwtServiceTest.roundTrip` | unit | sign + parse returns same claims |
+| `JwtServiceTest.expired` | unit | throws UnauthorizedException |
+| `JwtServiceTest.tampered` | unit | signature mismatch throws |
+| `JwtServiceTest.wrongKeyVersion` | unit | ver claim mismatch → reject |
+| `RefreshTokenServiceTest.rotation` | unit | old hash revoked after rotate |
+| `RefreshTokenServiceTest.reuseDetection` | unit | revoked token → 401 |
+| `AuthServiceTest.registerDuplicate` | unit | throws ConflictException |
+| `AuthServiceTest.loginWrongPassword` | unit | throws UnauthorizedException |
+| `AuthServiceTest.loginConstantTime` | unit | no timing leak (bcrypt always runs) |
+| `EmailVerificationServiceTest.verify` | unit | token cleared + verified_at set |
+| `EmailVerificationServiceTest.expiredToken` | unit | throws BadRequestException |
+| `PasswordResetServiceTest.reset` | unit | password changed + all tokens revoked |
+| `PasswordResetServiceTest.expiredToken` | unit | throws BadRequestException |
+| `AuthControllerIT.fullAuthFlow` | integration | register→login→protect→refresh→logout |
+| `AuthControllerIT.cookieFlags` | integration | cookie has HttpOnly + SameSite=Strict |
+| `AuthControllerIT.emailVerifyFlow` | integration | verify token from DB → 200 |
+
+---
+
+## Risk Assessment
+
+| Risk | Likelihood | Impact | Mitigation |
+|------|-----------|--------|-----------|
+| JWT secret leak | L | H | Env var only; `JWT_KEY_VERSION` bump revokes all sessions |
+| Refresh token theft via XSS | M | H | httpOnly + SameSite=Strict + rotation |
+| bcrypt timing oracle on email enum | L | M | Always run bcrypt even when user not found (dummy hash) |
+| Google OAuth2 disabled (no env vars) | M | L | Spring auto-config skips if `GOOGLE_CLIENT_ID` empty; graceful no-op |
+| Email send fails on register | M | M | `@Async` — register still succeeds; user can resend; logged as ERROR |
+| Verification token replay | L | M | Token cleared on first use |
+| Password reset token brute force | L | H | UUID v4 (122 bits), 1h TTL, one-time use |
+| OAuth2 state CSRF mismatch | L | H | Spring Security handles state param automatically |
+| Google account + same email LOCAL account collision | M | M | `findByEmail` check → link (set provider_id); not dup |
+| Token not cleared on failed DB update | L | M | Use `@Transactional` on verify/reset services |
+
+---
+
+## Security Considerations
+- Never log raw tokens, passwords, or email verification tokens
+- `password_hash` is nullable only for GOOGLE users — enforced by DB CHECK constraint
+- bcrypt cost 12 — ~250ms on modern CPU; acceptable for auth endpoints
+- Refresh tokens stored as SHA-256 hash — raw token seen only once by client
+- `revoked_at` set on logout AND token rotation
+- Password reset revokes ALL refresh tokens for the user
+- Email body never contains raw password or hash
+- `forgot-password` always returns 200 regardless of email existence (no enumeration)
+- Rate limiting deferred to Phase 08 (nginx `limit_req zone=auth 10r/m`)
+
+## Next Steps
+- Phase 04: Event API uses `@CurrentUser AuthenticatedUser` from this phase
+- Phase 05: Media confirm checks `event.settings.is_anonymous_enabled` (requires user entity from this phase)
+- Phase 06: Guest session filter runs BEFORE JwtAuthFilter
+- Phase 08: nginx rate limits `/api/auth/login` + `/api/auth/forgot-password`

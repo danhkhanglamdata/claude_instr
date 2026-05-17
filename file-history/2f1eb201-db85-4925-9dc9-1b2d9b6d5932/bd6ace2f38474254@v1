@@ -1,0 +1,94 @@
+# Sessions — 2026-05-16
+
+## [10:20] BE Specification Audit & Rewrite
+
+**Objective:** Rà soát toàn bộ tài liệu BE hiện có, viết lại các spec đầy đủ/chính xác cho việc xây dựng BE.
+
+**Context:** User muốn build BE sau khi FE đã hoàn thành. Stack: Java Spring Boot + PostgreSQL + Redis + Cloudflare R2 + Sepay/VietQR cho pricing. User chỉ ra `project_in4/BACKEND_SPEC.md` vừa được thêm vào và yêu cầu tham khảo + kiểm tra các file BE cũ có liên quan trong `/plans` và `/docs`. Cho phép bỏ/replace file không phù hợp.
+
+### Trao đổi chính
+- Q: Plan tiers — pricing doc có 4 tier vs FE 3 tier?
+- A: 4 tiers (per pricing doc): trial / memory / special_day / moment
+- Q: Plan scope per-event hay subscription?
+- A: Per-event one-time
+- Q: URL prefix /api vs /api/v1?
+- A: BE align về /api/ (FE source of truth)
+- Q: Scope v1?
+- A: Tất cả: Email auth, Google OAuth, Sepay payment, Coupon
+
+### Phát hiện chính khi rà soát
+
+**`project_in4/BACKEND_SPEC.md` (file user vừa thêm) có 7 vấn đề nghiêm trọng:**
+1. Payment dùng MoMo+VNPay (sai — user muốn Sepay+VietQR)
+2. Plan name `pro` (sai — FE dùng `business`, pricing doc dùng `trial/memory/special_day/moment`)
+3. Có module Admin (vi phạm CLAUDE.md "Build Host + Guest only")
+4. Package `vn.memoraize` (sai — BE thật là `com.example.joysnap`)
+5. Custom fields system (vi phạm YAGNI — FE chưa có UI)
+6. Event type enum thiếu giá trị
+7. URL `/api/v1/...` (FE expect `/api/...`)
+
+**Code BE thực tế tại `./backend/`** lệch nghiêm trọng với FE contract:
+- User entity: dùng `username` not `email`, `fullname` len 20, FK role
+- Event entity: schema flat khác hẳn (name/eventDate/address/creatorId/font/joinButtonText...)
+- MediaFile: polymorphic `entityType` + `uploadToken` cookie thay vì `event_id+occasion_id+X-Session-ID`
+- PackagePlans: chỉ có 1 cột (rỗng)
+- EventController hoàn toàn rỗng
+
+**`docs/event-pricing-and-r2-cost-model.md` là gem ẩn** — đã có sẵn 4-tier pricing model chi tiết theo VN market benchmark.
+
+### Quyết định kỹ thuật (đã chốt với user)
+
+- **Plan model**: 4-tier per-event one-time
+  - `trial` (Dùng Thử) - 0 VND - 50 photos
+  - `memory` (Kỷ Niệm) - 199k - 500 photos / 5 videos
+  - `special_day` (Ngày Đáng Nhớ) - 349k - 2000 photos / 20 videos / liveshow / moderation / export
+  - `moment` (Trọn Khoảnh Khắc) - 699k - 5000 photos / 60 videos / advanced everything
+
+- **URL prefix**: `/api/...` (KHÔNG `/v1/`)
+- **Package**: giữ `com.example.joysnap`
+- **Email**: Resend (qua WebClient, đã có)
+- **Guest auth**: `X-Session-ID` header (bỏ cookie `UPLOAD_TOKEN`)
+- **`users.plan` column**: bỏ — derive từ active subscription
+- **Admin app**: KHÔNG có v1, plan/coupon seed Flyway
+- **OAuth**: Google v1
+- **Coupon**: có v1, code + percent/fixed + per-user redemption
+
+### Files thay đổi (tất cả markdown)
+
+**`project_in4/` (high-level spec):**
+- `BACKEND_SPEC.md` — **REPLACE toàn bộ** (~750 LOC) với phiên bản đúng: 4-tier per-event, Sepay/VietQR, no Admin, URL `/api/`, plan slugs đúng, scope đủ OAuth+Coupon
+- `BACKEND_SAAS_STANDARDS.md` — thêm callout box ở đầu với 10 quyết định project-specific
+
+**`docs/` (detailed):**
+- `payment-sepay-vietqr-spec.md` — **NEW** (~480 LOC): Sepay setup, VietQR format, payment flow E2E, webhook contract, idempotency, edge cases, FE integration, sandbox/prod, checklist
+- `backend-api-spec.md` — **rewrite** (~600 LOC): URL prefix `/api/`, full 13 sections, đủ endpoint Auth/Event/Occasion/Media/Liveshow/Plan/Payment/Coupon/Webhook, rate limits, CORS, error codes, change log
+- `db-schema.md` — **rewrite** (~430 LOC): 13 tables/sections, ERD, conventions, full schema cho users/events/occasions/media/plans/event_subscriptions/payments/coupons/coupon_redemptions/refresh_tokens/password_reset_tokens, indexes, seed data V8, migration file layout, JPA mapping notes, BC notes
+- `backend-requirements.md` — **rewrite** (~210 LOC): status table, 16 mismatches priority P0-P2, integration checklist 7 phases, FE side tasks, security alignment, perf targets, non-goals, unresolved
+- `system-architecture.md` — targeted edits: URL prefix, controller list expanded, Sepay+Banks added to diagram, MOCK_FALLBACK env-driven, REST endpoint table updated, Payment Flow section new, Plan & Quota Model section new
+- `project-roadmap.md` — targeted edits: Phase 3-7 restructured, technical debt table, decision log with dates
+
+### Vấn đề & Cách fix
+
+- **Conflict 4 tiers (pricing) vs 3 tiers (FE)**: User chọn 4 tiers → FE sẽ cần update sau (out of scope today, đã ghi rõ trong project-roadmap Phase 5 FE tasks).
+- **Cũ `project_in4/BACKEND_SPEC.md` có conflict** với CLAUDE.md (Admin app) và pricing doc — REPLACE hoàn toàn thay vì patch.
+- **BACKEND_SAAS_STANDARDS.md** đã khá tốt — chỉ thêm 1 callout box quyết định project, không rewrite (token-efficient).
+
+### Files KHÔNG đụng đến
+
+- `project_in4/README_Project.md` — FE-only README, nội dung cũ về 3-role/MoMo/VNPay nhưng không block BE work (sẽ update riêng khi cần)
+- `project_in4/rules_for_CLAUDE.md` — FE-only rules
+- `project_in4/BRAND_SYSTEM.md`, `tailwind.config.js` — FE design tokens
+- `docs/code-standards-backend.md` — đã tốt, không cần update
+- `plans/260504-2133-java-backend-memoraize/` — giữ làm reference (có valuable FE↔BE Integration Gaps section), không reuse content trực tiếp vì sai payment/scope
+- BE code thực tế (`backend/`) — chỉ document target shape, refactor code sẽ làm sau khi user yêu cầu
+
+### State cuối
+
+- Đã xong: 7 files cập nhật/tạo mới hoàn toàn (1 replace + 1 new + 5 rewrite + 2 targeted-edit), tất cả đều dưới ngưỡng 800 LOC
+- Còn pending: 
+  - User sẽ cung cấp yml file với PostgreSQL/Redis credentials → cập nhật env vars examples
+  - Implement BE Phase 3-4 (rebuild entities, migrations, modules) — user chưa yêu cầu code, chỉ yêu cầu spec
+- Bước tiếp theo gợi ý:
+  - Khi user yêu cầu code → tạo plan dir `plans/YYMMDD-HHMM-be-foundation-rebuild/` theo Phase 3 trong `BACKEND_SPEC.md` §17
+  - Bắt đầu từ Flyway + migration + entity rebuild (User → Event → Occasion → Media → Plan → Subscription → Payment → Coupon)
+  - Mỗi entity refactor: viết + migration + repo + service + controller + DTO + mapper + unit test

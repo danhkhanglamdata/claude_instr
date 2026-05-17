@@ -1,0 +1,69 @@
+localhost:3000/api/events/mock-1:1  Failed to load resource: net::ERR_CONNECTION_REFUSEDUnderstand this error
+localhost:3000/api/events/mock-1:1  Failed to load resource: net::ERR_CONNECTION_REFUSEDUnderstand this error
+index-DWOmFzgU.js:275  GET http://localhost:3000/api/events/mock-1 net::ERR_CONNECTION_REFUSED
+(anonymous) @ index-DWOmFzgU.js:275
+xhr @ index-DWOmFzgU.js:275
+ty @ index-DWOmFzgU.js:277
+Promise.then
+_request @ index-DWOmFzgU.js:281
+request @ index-DWOmFzgU.js:277
+zi.<computed> @ index-DWOmFzgU.js:281
+(anonymous) @ index-DWOmFzgU.js:273
+getPublic @ index-DWOmFzgU.js:281
+queryFn @ index-DWOmFzgU.js:281
+o @ vendor-query-DAoUoCZq.js:17
+M @ vendor-query-DAoUoCZq.js:17
+start @ vendor-query-DAoUoCZq.js:17
+fetch @ vendor-query-DAoUoCZq.js:17
+Xt @ vendor-query-DAoUoCZq.js:17
+onSubscribe @ vendor-query-DAoUoCZq.js:17
+subscribe @ vendor-query-DAoUoCZq.js:17
+(anonymous) @ vendor-query-DAoUoCZq.js:17
+im @ index-DWOmFzgU.js:25
+os @ index-DWOmFzgU.js:25
+vp @ index-DWOmFzgU.js:25
+Bn @ index-DWOmFzgU.js:25
+vp @ index-DWOmFzgU.js:25
+Bn @ index-DWOmFzgU.js:25
+vp @ index-DWOmFzgU.js:25
+Bn @ index-DWOmFzgU.js:25
+vp @ index-DWOmFzgU.js:25
+Bn @ index-DWOmFzgU.js:25
+vp @ index-DWOmFzgU.js:25
+Bn @ index-DWOmFzgU.js:25
+vp @ index-DWOmFzgU.js:25
+Bn @ index-DWOmFzgU.js:25
+vp @ index-DWOmFzgU.js:25
+Bn @ index-DWOmFzgU.js:25
+vp @ index-DWOmFzgU.js:25
+Bn @ index-DWOmFzgU.js:25
+vp @ index-DWOmFzgU.js:25
+Bn @ index-DWOmFzgU.js:25
+vp @ index-DWOmFzgU.js:25
+Bn @ index-DWOmFzgU.js:25
+vp @ index-DWOmFzgU.js:25
+Bn @ index-DWOmFzgU.js:25
+vp @ index-DWOmFzgU.js:25
+Bn @ index-DWOmFzgU.js:25
+vp @ index-DWOmFzgU.js:25
+Bn @ index-DWOmFzgU.js:25
+vp @ index-DWOmFzgU.js:25
+Bn @ index-DWOmFzgU.js:25
+vp @ index-DWOmFzgU.js:25
+Bn @ index-DWOmFzgU.js:25
+vp @ index-DWOmFzgU.js:25
+Bn @ index-DWOmFzgU.js:25
+vp @ index-DWOmFzgU.js:25
+qp @ index-DWOmFzgU.js:25
+(anonymous) @ index-DWOmFzgU.js:25
+Qe @ index-DWOmFzgU.js:10
+postMessage
+fe @ index-DWOmFzgU.js:10
+Qe @ index-DWOmFzgU.js:10
+postMessage
+fe @ index-DWOmFzgU.js:10
+t.unstable_scheduleCallback @ index-DWOmFzgU.js:10
+Fp @ index-DWOmFzgU.js:25
+$p @ index-DWOmFzgU.js:25
+(anonymous) @ index-DWOmFzgU.js:25Understand this error
+index-DWOmFzgU.js:275  GET http://localhost:3000/api/events/mock-1 net::ERR_CONNECTION_REFUSED

@@ -1,0 +1,86 @@
+ Kết quả kiểm tra tổng hợp — 3 góc độ
+
+  P0 — Blocking (tính năng giả/không hoạt động)
+
+  ┌─────┬──────────────┬─────────────────────────────┬─────────────────────────────┐
+  │  #  │    Vấn đề    │            File             │            Mô tả            │
+  ├─────┼──────────────┼─────────────────────────────┼─────────────────────────────┤
+  │     │ Auth hoàn    │                             │ Trả về 'fake-access-token'  │
+  │ 1   │ toàn là fake │ services/api/auth.api.ts    │ qua setTimeout. Endpoint    │
+  │     │              │                             │ thật bị comment out.        │
+  ├─────┼──────────────┼─────────────────────────────┼─────────────────────────────┤
+  │     │ Upload Guest │ GuestUploadSheet.tsx:112-13 │ handleSend() chỉ animate    │
+  │ 2   │  là no-op    │ 1                           │ progress bar giả. Không gọi │
+  │     │              │                             │  presign/R2/confirm.        │
+  ├─────┼──────────────┼─────────────────────────────┼─────────────────────────────┤
+  │     │ EventLivesho │                             │ Liveshow luôn hiển thị ảnh  │
+  │ 3   │ w dùng       │ EventLiveshow.tsx           │ demo cố định — không phải   │
+  │     │ mockMedia    │                             │ ảnh của sự kiện thật.       │
+  ├─────┼──────────────┼─────────────────────────────┼─────────────────────────────┤
+  │     │ ModerationTa │                             │ Gọi mediaApi.approve()/.rej │
+  │ 4   │ b vi phạm    │ ModerationTab.tsx,          │ ect() trực tiếp trong       │
+  │     │ layer        │ EventModeration.tsx         │ component — không qua       │
+  │     │              │                             │ hook/React Query.           │
+  ├─────┼──────────────┼─────────────────────────────┼─────────────────────────────┤
+  │     │ useEventStor │                             │ Server data trong Zustand — │
+  │ 5   │ e dùng       │ store/index.ts:60           │  anti-pattern đã được docs  │
+  │     │ mockEvents   │                             │ cảnh báo.                   │
+  └─────┴──────────────┴─────────────────────────────┴─────────────────────────────┘
+
+  ---
+  P1 — High (cần fix trước khi demo)
+
+  Kiến trúc:
+  - Không có endpoints.ts — ~20 URL string hardcoded rải rác trong service files
+  - PIN auth verify client-side: access_password trả về trong API response, user có thể
+   đọc bằng DevTools
+  - GuestsTab dùng 6 object mock tĩnh, không có API hook
+
+  Design System:
+  - HostLayout.tsx sidebar/drawer: dùng bg-white thay vì bg-cream-100 (spec bắt buộc)
+  - LandingPage.tsx: bg-white cho toàn trang — phải là bg-cream-50
+  - Payment.tsx và BlogPage.tsx: toàn bộ dùng stone-* palette từ thiết kế cũ
+  - Dashboard.tsx cards: 6 card dùng bg-white thay vì bg-cream-100
+  - Mobile upload FAB trên EventPublic.tsx: ẩn trên mobile (hidden md:flex) — spec yêu
+  cầu sticky button
+
+  ---
+  P2 — Medium
+
+  Code Standards:
+  - 14 file vượt 200 dòng — lớn nhất: EventNew.tsx (828 dòng), SettingsTabContent.tsx
+  (801 dòng), LiveSlideshow.tsx (597 dòng)
+  - 10 page file thiếu suffix Page: Login.tsx → LoginPage.tsx, Dashboard.tsx →
+  DashboardPage.tsx, v.v.
+  - Dead file cần xóa: src/components/event/LiveSlideshow.tsx (337 dòng, không ai
+  import)
+  - console.error trong useEvents.ts:42
+  - any types trong auth service và store
+
+  Design:
+  - EventPublic.tsx PinScreen: bg-stone-950 (không phải brand token) → dùng bg-black
+  - EventLiveshow.tsx: Loader2 spinner ở loading state — phải là skeleton
+  - Nút submit anonymous modal: rounded-card → phải là rounded-pill
+  - EventNew.tsx:620: hardcoded #22C55E, #EDE5D0 trong inline style
+  - DatePicker.tsx:173: background-color: #f5f5f4 inline CSS
+
+  ---
+  Những gì đúng ✅
+
+  - PhotosTab, Dashboard, EventPublic main view: 4 states hoàn chỉnh
+  (loading/error/empty/success)
+  - Button.tsx: rounded-button, variants đúng, focus ring đúng
+  - useMyEvents, useCreateEvent, useDeleteMedia: React Query đúng pattern
+  - useLogout gọi qc.clear() — cache cleared khi logout
+  - Toast copy: "Gửi rồi! Đẹp lắm 🎉", "Đã copy link! 🔗" — đúng brand voice
+  - index.css: Tất cả tokens, fonts, keyframes đầy đủ
+  - FeatureSlot + featureService wired đúng cho plan enforcement
+
+  ---
+  3 báo cáo chi tiết đã được lưu tại plans/reports/:
+  - arch-260424-2055-architecture-layer-compliance.md
+  - standards-260424-2055-code-standards-naming-audit.md
+  - design-260424-2055-design-system-brand-audit.md
+
+  Tổng kết: 5 P0 blockers (2 tính năng core không hoạt động + mock data trong
+  production), 8 P1, nhiều P2. Muốn tôi bắt đầu fix theo thứ tự ưu tiên nào không?

@@ -1,0 +1,118 @@
+# Phase 2: Medium Priority Design System Fixes
+
+## Context
+Continuing from Phase 1 (critical/high fixes). This phase addresses Payment.tsx, Dashboard.tsx, and BlogPage.tsx which have substantial stone-* color palette violations.
+
+---
+
+## P2-A: Payment.tsx Color Palette Fix
+
+### File
+`src/features/payment/pages/Payment.tsx`
+
+### Changes (35+ instances)
+
+**Root page background:**
+- Line 127: `bg-[#fafafa]` → `bg-cream-50`
+
+**Plan card backgrounds:**
+- `bg-stone-50` → `bg-cream-50`
+- `bg-stone-900` → `bg-warm-900`
+- `bg-white` → keep (plan card surfaces are intentionally white for contrast on Pricing step)
+
+**Text colors:**
+- `text-stone-900` → `text-warm-900`
+- `text-stone-400` → `text-warm-400`
+- `text-stone-500` → `text-warm-600`
+- `text-stone-300` → `text-warm-400`
+- `text-stone-50` (used in dark contexts) → `text-cream-50`
+
+**Border colors:**
+- `border-stone-100` → `border-cream-200`
+- `border-stone-200` → `border-cream-200`
+
+**Background fills:**
+- `bg-stone-50` → `bg-cream-50`
+- `bg-stone-100` → `bg-cream-100`
+- `bg-stone-900` (in dark confirmation box) → `bg-warm-900`
+
+**Newsletter footer trust section:**
+- If any `stone-*` appears in trust footer grid, replace accordingly
+
+### Micro-copy Check
+- Line 95: `"Mã giảm giá không hợp lệ hoặc đã hết hạn"` — "hợp lệ" is formal. Update to brand voice: `"Mã này không dùng được nữa rồi 😅"` (suggestion, but defer to user preference)
+
+---
+
+## P2-C: Dashboard.tsx Card Background Fix
+
+### File
+`src/features/events/pages/host/Dashboard.tsx`
+
+### Changes
+
+**StatCard (line 40):**
+- `bg-white` → `bg-cream-100`
+
+**SkeletonStatCard (line 73):**
+- `bg-white` → `bg-cream-100`
+
+**SkeletonEventCard (line 86):**
+- `bg-white` → `bg-cream-100`
+
+**QRCard (line 114):**
+- `bg-white` → `bg-cream-100`
+
+**LiveEventCard (line 168):**
+- `bg-white` → `bg-cream-100`
+
+**EmptyState (line 207):**
+- `bg-white` → `bg-cream-100`
+
+**Note:** All these cards already use `border-cream-200` and `shadow-card` which are correct per spec. Only the background needs changing.
+
+---
+
+## P2-D: BlogPage.tsx Color Palette Fix
+
+### File
+`src/features/blog/pages/BlogPage.tsx`
+
+### Changes (~20 instances)
+
+**Text colors:**
+- `text-stone-900` → `text-warm-900`
+- `text-stone-500` → `text-warm-600`
+- `text-stone-400` → `text-warm-400`
+- `text-stone-300` → `text-warm-400`
+
+**Background fills:**
+- `bg-stone-100` → `bg-cream-100`
+- `bg-stone-50` → `bg-cream-50`
+- `bg-white` → `bg-cream-100` (card backgrounds in grid)
+- `bg-stone-900` (newsletter section) → `bg-warm-900`
+
+**Border colors:**
+- `border-stone-100` → `border-cream-200`
+- `border-stone-200` → `border-cream-200`
+
+**Newsletter section (line 161):**
+- `bg-stone-900` → `bg-warm-900` (dark background stays dark, just warmer)
+
+**FAQ accordion borders:**
+- `border-stone-100` → `border-cream-200`
+
+**Testimonial cards (line 182):**
+- `bg-white` → `bg-cream-100`
+- `border-stone-100` → `border-cream-200`
+
+---
+
+## Verification
+After each file, run:
+```bash
+grep -n "stone-" src/features/payment/pages/Payment.tsx
+grep -n "stone-" src/features/blog/pages/BlogPage.tsx
+grep -n "bg-white" src/features/events/pages/host/Dashboard.tsx
+```
+All should return zero matches after fixes.

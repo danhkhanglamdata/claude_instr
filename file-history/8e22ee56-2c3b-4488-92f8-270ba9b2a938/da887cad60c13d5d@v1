@@ -1,0 +1,118 @@
+export type EventType = 'default' | 'wedding' | 'birthday' | 'party' | 'conference' | 'corporate' | 'travel' | 'yearbook' | 'other' | 'custom';
+export type PlanType = 'free' | 'event' | 'business';
+export type EventStatus = 'active' | 'closed';
+export type MediaType = 'image' | 'video' | 'text';
+
+export interface Occasion {
+  id: string;
+  event_id: string;
+  name: string;
+  is_default: boolean;
+  media_count: number;
+}
+
+export interface Event {
+  id: string;
+  title: string;
+  subtitle: string | null;
+  slug: string;
+  event_type: EventType;
+  cover_image_url: string | null;
+  status: EventStatus;
+  starts_at: string | null;
+  location: string | null;
+  is_public: boolean;
+  access_password?: string;
+  settings: {
+    moderation_enabled: boolean;
+    is_auto_thank_you_enabled?: boolean;
+    thank_you_message?: string;
+    show_qr_on_liveshow?: boolean;
+    hide_side_images_on_liveshow?: boolean;
+    is_ticker_enabled?: boolean;
+    ticker_texts?: string[];
+    liveshow_style?: 'bento' | 'polaroid' | 'mosaic' | 'waterfall' | 'split';
+    album_backgrounds?: string[];
+    title_font_family?: string;
+    join_button_text?: string;
+    join_button_pattern_id?: string;
+  };
+  occasions: Occasion[];
+  media_count?: number;
+  storage_used_bytes?: number;
+  qr_code_url?: string;
+  subscription?: { plan_name: PlanType; expires_at: string | null };
+}
+
+export interface Media {
+  id: string;
+  occasion_id: string;
+  event_id: string;
+  type: MediaType;
+  r2_url: string;
+  thumbnail_url: string | null;
+  mime_type: string;
+  file_size_bytes: number;
+  width?: number;
+  height?: number;
+  duration_seconds?: number;
+  display_name: string | null;
+  content?: string;    // caption kèm media hoặc nội dung text post
+  bg_style?: string;   // preset key — map sang class qua getBgStyleClass()
+  moderation_status: 'pending' | 'approved' | 'rejected';
+  uploaded_at: string;
+}
+
+export interface User {
+  id: string;
+  email: string;
+  full_name: string;
+  avatar_url: string | null;
+  plan: PlanType;
+}
+
+export interface EventPermissions {
+  plan_name: PlanType;
+  permissions: {
+    allow_occasions: boolean;
+    allow_anonymous: boolean;
+    allow_custom_fields: boolean;
+    allow_export: boolean;
+    allow_moderation: boolean;
+    allow_branding: boolean;
+    max_occasions: number;
+    occasions_used: number;
+    max_storage_bytes: number;
+    storage_used_bytes: number;
+    storage_used_percent: number;
+  };
+}
+
+export interface EventStats {
+  total_media: number;
+  total_contributors: number;
+  storage_used_bytes: number;
+  storage_used_gb: number;
+  by_occasion: Array<{
+    occasion_id: string; name: string; media_count: number; contributor_count: number;
+  }>;
+  recent_uploads: Array<{
+    uploader_name: string | null; occasion_title: string;
+    uploaded_at: string; media_count: number;
+  }>;
+  upload_timeline?: Array<{ hour: string; count: number }>;
+}
+
+export interface CreateEventPayload {
+  title: string;
+  event_type?: EventType;
+  subtitle?: string;
+  status?: EventStatus;
+  starts_at?: string;
+  location?: string;
+  cover_image_url?: string;
+  is_public?: boolean;
+  access_password?: string;
+  occasions?: Array<{ name: string }>;
+  settings?: Partial<Event['settings']>;
+}

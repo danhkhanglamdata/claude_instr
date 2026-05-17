@@ -1,0 +1,680 @@
+# Backend API Specification
+
+**Last updated:** 2026-05-16
+**Status:** v1 contract — FE source of truth, BE must conform
+**Base URL:** `/api` (no `/v1/` prefix)
+**Related docs:**
+- `project_in4/BACKEND_SPEC.md` — backend architecture overview
+- `docs/db-schema.md` — entity definitions
+- `docs/payment-sepay-vietqr-spec.md` — Sepay/VietQR details
+- `docs/backend-requirements.md` — FE↔BE alignment status
+
+---
+
+## 1. CONVENTIONS
+
+### 1.1 URL prefix
+
+Tất cả endpoint bắt đầu bằng `/api/`. **KHÔNG có `/v1/`** — versioning sẽ thêm sau nếu cần breaking change. Hiện FE gọi qua `endpoints.ts` constants.
+
+### 1.2 Headers
+
+| Header | Áp dụng | Note |
+|---|---|---|
+| `Authorization: Bearer <jwt>` | Authenticated host requests | JWT access token, 15 min TTL |
+| `X-Session-ID: <uuid>` | Guest requests (upload, view) | Client-generated UUID, stored in `localStorage` as `memoraize_guest_sid` |
+| `X-Event-Password: <pwd>` | Truy cập private event | Plain password (HTTPS only), BE BCrypt-compare |
+| `Content-Type: application/json` | Hầu hết requests | Trừ presigned PUT lên R2 dùng mime của file |
+
+### 1.3 Response envelope — ApiResponse<T>
+
+**Success:**
+```json
+{
+  "success": true,
+  "code": 200,
+  "message": "OK",
+  "data": { ... },
+  "timestamp": "2026-05-16T10:30:00Z"
+}
+```
+
+**Error:**
+```json
+{
+  "success": false,
+  "code": 403,
+  "error": "QUOTA_EXCEEDED",
+  "message": "Sự kiện đã đạt giới hạn 2000 ảnh",
+  "details": { "photos_used": 2000, "photos_max": 2000, "text_still_allowed": true },
+  "timestamp": "2026-05-16T10:30:00Z"
+}
+```
+
+### 1.4 Pagination
+
+Endpoint trả list có pagination:
+
+```json
+{
+  "items": [...],
+  "meta": { "page": 1, "per_page": 20, "total": 150, "total_pages": 8 }
+}
+```
+
+Query params: `?page=1&per_page=20` (default 1/20, max per_page=100).
+
+---
+
+## 2. AUTH
+
+### 2.1 Endpoints
+
+| Method | Path | Auth | Request | Response data |
+|---|---|---|---|---|
+| POST | `/api/auth/register` | ✗ | `{ email, password, full_name }` | `{ user, access_token, refresh_token }` |
+| POST | `/api/auth/login` | ✗ | `{ email, password }` | `{ user, access_token, refresh_token }` |
+| POST | `/api/auth/logout` | ✓ | — | `{ success: true }` |
+| POST | `/api/auth/refresh` | ✗ | `{ refresh_token }` | `{ access_token, refresh_token }` (rotated) |
+| POST | `/api/auth/verify-email` | ✗ | `{ token }` | `{ message }` |
+| POST | `/api/auth/forgot-password` | ✗ | `{ email }` | `{ message }` (always 200 — không leak email tồn tại) |
+| POST | `/api/auth/verify-reset-code` | ✗ | `{ email, code }` | `{ valid: true, reset_token }` |
+| POST | `/api/auth/reset-password` | ✗ | `{ reset_token, new_password }` | `{ message }` |
+| POST | `/api/auth/change-password` | ✓ | `{ old_password, new_password }` | `{ message }` |
+| GET | `/api/auth/current` | ✓ | — | `{ user }` |
+| GET | `/api/auth/oauth2/google` | ✗ | — | 302 redirect tới Google consent |
+| GET | `/api/auth/oauth2/google/callback` | ✗ | `?code=...&state=...` | 302 redirect FE `/auth/callback#access_token=...&refresh_token=...` |
+
+### 2.2 Validation
+
+- `email`: RFC 5322 format, ≤ 255 chars
+- `password`: ≥ 8 chars, có chữ + số
+- `full_name`: 1–255 chars
+- `code` (OTP): 6 digits
+
+### 2.3 Error codes
+
+```
+AUTH_INVALID_CREDENTIALS   401   Email/password sai
+AUTH_TOKEN_EXPIRED         401   Access token expired
+AUTH_OTP_INVALID           400   OTP sai
+AUTH_OTP_EXPIRED           400   OTP hết hạn (5 phút)
+AUTH_EMAIL_TAKEN           409   Register với email đã tồn tại
+```
+
+---
+
+## 3. EVENTS
+
+### 3.1 Endpoints
+
+| Method | Path | Auth | Note |
+|---|---|---|---|
+| GET | `/api/events` | ✓ | List events của host hiện tại |
+| POST | `/api/events` | ✓ | Tạo event mới (auto-create default occasion) |
+| GET | `/api/events/:id` | ✓ | Detail (owner only) |
+| PATCH | `/api/events/:id` | ✓ | Partial update; `settings` JSONB deep-merge |
+| DELETE | `/api/events/:id` | ✓ | Soft delete |
+| GET | `/api/events/:id/permissions` | ✓ | `EventPermissions` cho FE feature gating |
+| GET | `/api/events/:id/stats` | ✓ | `EventStats` |
+| GET | `/api/events/:id/qr` | ✓ | `{ short_code, full_url, qr_image_url, scan_count }` |
+| GET | `/api/e/:short_code` | ✗ | PUBLIC — resolve QR. Nếu `is_public=false` cần `X-Event-Password` header |
+
+### 3.2 CreateEventRequest
+
+```json
+{
+  "title": "string (required, max 255)",
+  "subtitle": "string?",
+  "event_type": "wedding | birthday | party | conference | corporate | travel | yearbook | other | custom | default",
+  "starts_at": "ISO 8601 string?",
+  "location": "string?",
+  "cover_image_url": "string?",
+  "is_public": "boolean (default true)",
+  "access_password": "string? (chỉ khi is_public=false)",
+  "default_occasion_name": "string? (default: \"Tất cả\")"
+}
+```
+
+BE auto-fill:
+- `slug` (generate từ title, Vietnamese-safe + 5 random)
+- `short_code` (8 chars alphanumeric, base32 random)
+- `status = 'active'`
+- `settings` default object (xem §3.4)
+- Create 1 default occasion với `is_default=true`
+
+### 3.3 Event response
+
+```json
+{
+  "id": "uuid",
+  "title": "Đám cưới Phương Lan và Minh Hảo",
+  "subtitle": "16-05-2026 · Khách sạn Rex",
+  "slug": "dam-cuoi-phuong-lan-va-minh-hao-x7k2m",
+  "short_code": "MEMO7Y9X",
+  "event_type": "wedding",
+  "cover_image_url": "https://cdn.memoraize.vn/events/uuid/cover.jpg",
+  "status": "active",
+  "starts_at": "2026-05-16T10:00:00+07:00",
+  "location": "Khách sạn Rex, TP.HCM",
+  "is_public": true,
+  "qr_scan_count": 42,
+  "settings": { ... },
+  "occasions": [ { "id", "name", "is_default", "media_count" } ],
+  "media_count": 142,
+  "storage_used_bytes": 524288000,
+  "subscription": {
+    "plan_slug": "special_day",
+    "plan_name_vn": "Ngày Đáng Nhớ",
+    "expires_at": null,
+    "activated_at": "2026-04-30T14:23:00Z"
+  },
+  "created_at": "2026-04-30T14:00:00Z",
+  "updated_at": "2026-05-15T08:30:00Z"
+}
+```
+
+### 3.4 settings JSONB shape
+
+```json
+{
+  "moderation_enabled": false,
+  "is_auto_thank_you_enabled": true,
+  "thank_you_message": null,
+  "show_qr_on_liveshow": true,
+  "hide_side_images_on_liveshow": false,
+  "is_ticker_enabled": false,
+  "ticker_texts": [],
+  "liveshow_style": "bento",
+  "album_backgrounds": [],
+  "title_font_family": null,
+  "join_button_text": null,
+  "collect_guest_name": true,
+  "allow_anonymous": false
+}
+```
+
+**Deep-merge rule:** PATCH với body `{ settings: { title_font_family: "Playfair" } }` chỉ ghi đè field `title_font_family`, không xóa các field khác trong `settings`.
+
+### 3.5 EventPermissions
+
+```json
+{
+  "plan_slug": "special_day",
+  "plan_name_vn": "Ngày Đáng Nhớ",
+  "permissions": {
+    "allow_liveshow": true,
+    "allow_moderation": true,
+    "allow_export": true,
+    "allow_branding_removal": true,
+    "allow_co_host": false,
+    "max_photos": 2000,
+    "photos_used": 142,
+    "photos_remaining": 1858,
+    "max_videos": 20,
+    "videos_used": 3,
+    "videos_remaining": 17,
+    "max_occasions": 999,
+    "occasions_used": 4,
+    "storage_used_bytes": 524288000,
+    "retention_months": null
+  }
+}
+```
+
+### 3.6 EventStats
+
+```json
+{
+  "total_media": 142,
+  "total_contributors": 28,
+  "storage_used_bytes": 524288000,
+  "storage_used_gb": 0.5,
+  "by_occasion": [
+    { "occasion_id", "name", "media_count", "contributor_count" }
+  ],
+  "recent_uploads": [
+    { "uploader_name", "occasion_name", "uploaded_at", "media_count" }
+  ]
+}
+```
+
+### 3.7 Error codes
+
+```
+EVENT_NOT_FOUND                    404
+EVENT_PRIVATE_PASSWORD_REQUIRED    401   X-Event-Password missing
+EVENT_PRIVATE_WRONG_PASSWORD       403
+EVENT_CLOSED                       403   status=closed cho upload
+EVENT_SHORT_CODE_NOT_FOUND         404
+```
+
+---
+
+## 4. OCCASIONS
+
+| Method | Path | Auth | Note |
+|---|---|---|---|
+| GET | `/api/events/:eventId/occasions` | ✗ | PUBLIC |
+| POST | `/api/events/:eventId/occasions` | ✓ | Tạo (check `max_occasions` quota) |
+| PATCH | `/api/occasions/:id` | ✓ | Rename, reorder |
+| DELETE | `/api/occasions/:id` | ✓ | Cannot delete `is_default=true` |
+| GET | `/api/occasions/:id/media` | ✗ | Paginated, PUBLIC (chỉ trả approved) |
+
+**CreateOccasionRequest:**
+```json
+{ "name": "string (required)", "sort_order": "integer?" }
+```
+
+**Occasion response:**
+```json
+{
+  "id": "uuid",
+  "event_id": "uuid",
+  "name": "Lễ vu quy",
+  "is_default": false,
+  "sort_order": 1,
+  "media_count": 42
+}
+```
+
+---
+
+## 5. MEDIA + UPLOAD
+
+### 5.1 Endpoints
+
+| Method | Path | Auth | Note |
+|---|---|---|---|
+| GET | `/api/events/:eventId/media` | mixed | Query: `?page&per_page&occasion_id&moderation_status`. Host=mọi status. Guest=approved only. |
+| POST | `/api/occasions/:occasionId/upload/presign` | guest (X-Session-ID) | Xin presigned PUT URL |
+| POST | `/api/occasions/:occasionId/upload/confirm` | guest | Confirm upload xong / tạo text post |
+| PATCH | `/api/media/:id/approve` | ✓ host | Duyệt media (moderation_status=approved) |
+| PATCH | `/api/media/:id/reject` | ✓ host | `{ reason? }`. moderation_status=rejected |
+| DELETE | `/api/media/:id` | ✓ host | Soft delete |
+
+### 5.2 PresignRequest
+
+```json
+{
+  "filename": "IMG_0123.jpg",
+  "mime_type": "image/jpeg",
+  "file_size_bytes": 2457600,
+  "client_upload_id": "uuid"
+}
+```
+
+**Validation:**
+- `mime_type` whitelist: `image/jpeg`, `image/png`, `image/webp`, `video/mp4`, `video/quicktime`
+- `file_size_bytes`: image ≤ 25 MB, video ≤ 200 MB
+- `client_upload_id`: UUID, idempotency key
+
+**PresignResponse:**
+```json
+{
+  "media_id": "uuid",
+  "presigned_url": "https://...r2.cloudflarestorage.com/...?X-Amz-...",
+  "presigned_method": "PUT",
+  "expires_at": "2026-05-16T10:45:00Z",
+  "required_headers": { "Content-Type": "image/jpeg" }
+}
+```
+
+### 5.3 ConfirmRequest
+
+```json
+{
+  "client_upload_id": "uuid (same as presign)",
+  "display_name": "Lan",
+  "content": "Chúc hai bạn trăm năm hạnh phúc",
+  "bg_style": "gradient-orange"
+}
+```
+
+**Idempotency:** Re-call với cùng `client_upload_id` trả về media row hiện tại, không tạo mới.
+
+**Text post:** Skip presign step. Gọi confirm trực tiếp với `client_upload_id` mới + `content` + `bg_style`. BE detect không có pending media → tạo row `type=text`.
+
+### 5.4 MediaResponse
+
+```json
+{
+  "id": "uuid",
+  "event_id": "uuid",
+  "occasion_id": "uuid",
+  "type": "image",
+  "r2_url": "https://cdn.memoraize.vn/events/.../uuid.jpg",
+  "thumbnail_url": "https://cdn.memoraize.vn/events/.../thumbnails/uuid.jpg",
+  "mime_type": "image/jpeg",
+  "file_size_bytes": 2457600,
+  "width": 4032,
+  "height": 3024,
+  "duration_seconds": null,
+  "display_name": "Lan",
+  "content": "Chúc hai bạn trăm năm hạnh phúc",
+  "bg_style": null,
+  "moderation_status": "approved",
+  "uploaded_at": "2026-05-16T10:30:00Z"
+}
+```
+
+### 5.5 Error codes
+
+```
+QUOTA_EXCEEDED                403   details: { resource: "photos"|"videos", used, max, text_still_allowed }
+UPLOAD_NOT_VERIFIED           409   Confirm gọi nhưng HEAD R2 không thấy file
+UPLOAD_MIME_NOT_ALLOWED       400
+UPLOAD_FILE_TOO_LARGE         413
+MEDIA_NOT_FOUND               404
+```
+
+---
+
+## 6. LIVESHOW (SSE)
+
+| Method | Path | Auth | Note |
+|---|---|---|---|
+| GET | `/api/e/:eventId/liveshow` | ✗ | Snapshot data + recent approved media |
+| GET | `/api/e/:eventId/liveshow/media/stream` | ✗ | SSE stream, `Content-Type: text/event-stream` |
+
+### 6.1 SSE event format
+
+```
+event: media.added
+data: {"id":"uuid","type":"image","r2_url":"...","display_name":"Lan","content":"..."}
+
+event: media.approved
+data: {"id":"uuid",...}
+
+event: media.deleted
+data: {"id":"uuid"}
+
+event: heartbeat
+data: {}
+```
+
+Heartbeat mỗi 25s để giữ connection through proxy.
+
+---
+
+## 7. PLAN + PAYMENT
+
+### 7.1 Endpoints
+
+| Method | Path | Auth | Note |
+|---|---|---|---|
+| GET | `/api/plans` | ✗ | List 4 plans (trial / memory / special_day / moment) |
+| POST | `/api/payments` | ✓ | Tạo payment + Sepay QR |
+| GET | `/api/payments/:id` | ✓ | Poll status |
+| GET | `/api/payments/history` | ✓ | Paginated history của user |
+| POST | `/api/coupons/validate` | ✓ | Preview discount (chưa apply) |
+| POST | `/api/webhooks/sepay` | ✗ | Sepay → BE webhook, verify Authorization header |
+
+### 7.2 Plan response
+
+```json
+{
+  "plans": [
+    {
+      "slug": "trial",
+      "name_vn": "Dùng Thử",
+      "price_vnd": 0,
+      "max_photos": 50,
+      "max_videos": 0,
+      "max_occasions": 1,
+      "retention_months": 1,
+      "features": { "liveshow": false, "moderation": false, "export": false, "branding_removal": false, "co_host": false }
+    },
+    {
+      "slug": "memory",
+      "name_vn": "Kỷ Niệm",
+      "price_vnd": 199000,
+      "max_photos": 500,
+      "max_videos": 5,
+      "max_occasions": 1,
+      "retention_months": null,
+      "features": { "liveshow": "basic", "moderation": false, "export": "basic", "branding_removal": false, "co_host": false }
+    },
+    {
+      "slug": "special_day",
+      "name_vn": "Ngày Đáng Nhớ",
+      "price_vnd": 349000,
+      "max_photos": 2000,
+      "max_videos": 20,
+      "max_occasions": 999,
+      "retention_months": null,
+      "features": { "liveshow": true, "moderation": true, "export": true, "branding_removal": true, "co_host": "optional" }
+    },
+    {
+      "slug": "moment",
+      "name_vn": "Trọn Khoảnh Khắc",
+      "price_vnd": 699000,
+      "max_photos": 5000,
+      "max_videos": 60,
+      "max_occasions": 999,
+      "retention_months": null,
+      "features": { "liveshow": "advanced", "moderation": "advanced", "export": "high_quality", "branding_removal": true, "co_host": true }
+    }
+  ]
+}
+```
+
+### 7.3 Create payment
+
+**Request:**
+```json
+{
+  "event_id": "uuid",
+  "plan_slug": "special_day",
+  "coupon_code": "WELCOME10"
+}
+```
+
+**Response:**
+```json
+{
+  "payment_id": "uuid",
+  "sepay_order_id": "MEMOA8K3M2F7Y9",
+  "qr_image_url": "https://qr.sepay.vn/img?acc=0123456789&bank=MBBank&amount=314100&des=MEMOA8K3M2F7Y9&template=compact",
+  "amount_vnd": 349000,
+  "discount_amount_vnd": 34900,
+  "final_amount_vnd": 314100,
+  "expires_at": "2026-05-16T11:00:00Z",
+  "bank_account": "0123456789",
+  "bank_code": "MBBank",
+  "account_holder": "CONG TY MEMORAIZE",
+  "status": "pending"
+}
+```
+
+### 7.4 Payment status response
+
+```json
+{
+  "id": "uuid",
+  "event_id": "uuid",
+  "plan_slug": "special_day",
+  "amount_vnd": 349000,
+  "discount_amount_vnd": 34900,
+  "final_amount_vnd": 314100,
+  "status": "paid",
+  "sepay_order_id": "MEMOA8K3M2F7Y9",
+  "sepay_transaction_id": "FT26136123456789",
+  "paid_at": "2026-05-16T10:45:00Z",
+  "created_at": "2026-05-16T10:30:00Z"
+}
+```
+
+Status enum: `pending | paid | failed | expired | cancelled`.
+
+### 7.5 Coupon validate
+
+**Request:**
+```json
+{ "code": "WELCOME10", "plan_slug": "special_day" }
+```
+
+**Response (valid):**
+```json
+{
+  "valid": true,
+  "code": "WELCOME10",
+  "discount_type": "percent",
+  "discount_value": 10,
+  "discount_amount_vnd": 34900,
+  "plan_price_vnd": 349000,
+  "final_amount_vnd": 314100
+}
+```
+
+**Response (invalid):**
+```json
+{ "valid": false, "error": "COUPON_EXPIRED" }
+```
+
+### 7.6 Sepay webhook
+
+Spec chi tiết tại `docs/payment-sepay-vietqr-spec.md`. Request shape:
+
+```
+POST /api/webhooks/sepay
+Authorization: Apikey <SEPAY_WEBHOOK_SECRET>
+Content-Type: application/json
+
+{
+  "id": 92704,
+  "gateway": "MBBank",
+  "transactionDate": "2026-05-16 14:23:45",
+  "accountNumber": "0123456789",
+  "code": null,
+  "content": "MEMOA8K3M2F7Y9 chuyen khoan",
+  "transferType": "in",
+  "transferAmount": 349000,
+  "accumulated": 0,
+  "referenceCode": "FT26136123456789",
+  "description": "MEMOA8K3M2F7Y9 chuyen khoan"
+}
+```
+
+Response: 200 OK (always, kể cả khi không match — Sepay xem 4xx/5xx là cần retry).
+
+### 7.7 Error codes
+
+```
+PAYMENT_INVALID_PLAN                400
+PAYMENT_DUPLICATE_SUBSCRIPTION      409   Event đã có active sub cho plan này
+PAYMENT_EXPIRED                     410   Pending hết hạn 30 phút
+PAYMENT_GATEWAY_ERROR               502   Sepay API call fails
+
+COUPON_NOT_FOUND                    404
+COUPON_EXPIRED                      410
+COUPON_USAGE_EXCEEDED               403
+COUPON_ALREADY_USED                 409   User đã dùng coupon này
+COUPON_NOT_APPLICABLE_TO_PLAN       400
+COUPON_MIN_ORDER_NOT_MET            400
+```
+
+---
+
+## 8. USER
+
+| Method | Path | Auth | Note |
+|---|---|---|---|
+| GET | `/api/users/me` | ✓ | Same as `/api/auth/current` (alias) |
+| PATCH | `/api/users/me` | ✓ | Update `full_name`, `avatar_url` |
+| POST | `/api/users/me/avatar` | ✓ | Multipart upload → R2, return `{ avatar_url }` |
+
+**UserResponse:**
+```json
+{
+  "id": "uuid",
+  "email": "host@example.com",
+  "full_name": "Nguyễn Văn A",
+  "avatar_url": "https://cdn.memoraize.vn/avatars/uuid.jpg",
+  "plan": "special_day",
+  "auth_provider": "email",
+  "email_verified_at": "2026-04-15T08:00:00Z",
+  "created_at": "2026-04-15T07:55:00Z"
+}
+```
+
+> `plan` ở đây là **derived** từ highest active subscription across tất cả events của user. Mặc định `trial` nếu user chưa mua gói nào. Không phải column trong `users` table — xem `BACKEND_SPEC.md` §7.
+
+---
+
+## 9. UPLOAD FLOW (REFERENCE)
+
+```
+┌─────────┐                                ┌─────────┐
+│  GUEST  │  1. POST /upload/presign       │   BE    │
+│ (mobile)│ ─────────────────────────────▶ │         │
+│         │     {filename, mime, size,     │ - check quota
+│         │      client_upload_id}         │ - create Media row (pending)
+│         │  2. {media_id, presigned_url}  │ - gen presigned PUT URL
+│         │ ◀───────────────────────────── │         │
+│         │                                └─────────┘
+│         │  3. PUT presigned_url           ┌─────────┐
+│         │ ─────────────────────────────▶ │   R2    │
+│         │     <file binary>              │         │
+│         │  4. 200 OK                     │         │
+│         │ ◀───────────────────────────── │         │
+│         │                                └─────────┘
+│         │  5. POST /upload/confirm        ┌─────────┐
+│         │ ─────────────────────────────▶ │   BE    │
+│         │     {client_upload_id,         │         │
+│         │      display_name, content?}   │ - HEAD R2 verify
+│         │  6. {media: MediaResponse}     │ - update Media row (active)
+│         │ ◀───────────────────────────── │ - push SSE "media.added"
+└─────────┘                                │ - async thumbnail gen
+                                            └─────────┘
+```
+
+---
+
+## 10. RATE LIMITS
+
+| Endpoint | Limit | Bucket key |
+|---|---|---|
+| `POST /api/auth/login` | 5 req / 1 min | IP |
+| `POST /api/auth/register` | 3 req / 1 min | IP |
+| `POST /api/auth/forgot-password` | 3 req / 10 min | email |
+| `POST /api/auth/verify-reset-code` | 5 req / 5 min | email |
+| `POST /api/occasions/:id/upload/presign` | 20 req / 1 min | `X-Session-ID` |
+| `POST /api/payments` | 5 req / 1 min | user_id |
+| `POST /api/webhooks/sepay` | **no limit** | (Sepay retries) |
+| `GET /api/e/:short_code` | 60 req / 1 min | IP |
+| `GET /api/e/:eventId/liveshow/media/stream` | no limit (SSE long-lived) | — |
+
+Vượt limit → `429 RATE_LIMITED` + header `Retry-After`.
+
+---
+
+## 11. CORS
+
+Whitelist origins từ env:
+
+```
+CORS_ALLOWED_ORIGINS=https://memoraize.vn,http://localhost:3000
+```
+
+Methods: `GET, POST, PATCH, DELETE, OPTIONS`.
+Headers: `Authorization, Content-Type, X-Session-ID, X-Event-Password`.
+Credentials: `true` (cho phép cookie refresh nếu dùng).
+
+---
+
+## 12. CHANGE LOG
+
+| Date | Change |
+|---|---|
+| 2026-05-16 | URL prefix /api/v1 → /api/. Add Sepay/Coupon/OAuth endpoints. Plan enum 3-tier → 4-tier. Add `client_upload_id` to upload flow. |
+| 2026-05-08 | Initial draft |
+
+---
+
+## 13. UNRESOLVED QUESTIONS
+
+1. Avatar upload — multipart hay presigned R2? Đề xuất presigned cho consistency, nhưng FE hiện chưa có UI.
+2. Event archive endpoint — soft delete vs hard archive? V1: soft delete (`deleted_at`).
+3. Subscription downgrade khi `retention_months` hết hạn — auto run scheduler hay user-triggered?
+4. Co-host invite flow — defer v2.

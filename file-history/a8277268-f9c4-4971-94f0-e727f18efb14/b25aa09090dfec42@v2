@@ -1,0 +1,538 @@
+# Payment Specification — Sepay + VietQR
+
+**Last updated:** 2026-05-16
+**Status:** Spec draft cho v1. Sepay account + bank account info được provide qua env.
+**Liên quan:**
+- `project_in4/BACKEND_SPEC.md` §12 — payment module overview
+- `docs/db-schema.md` — `payments`, `event_subscriptions`, `coupons` tables
+- `docs/backend-api-spec.md` — payment endpoints
+
+---
+
+## 1. TẠI SAO CHỌN SEPAY + VIETQR
+
+| Tiêu chí | Sepay (VietQR) | MoMo | VNPay | Stripe |
+|---|---|---|---|---|
+| Đối tượng VN | ✓ native | ✓ | ✓ | ✗ |
+| Phí giao dịch | 0% (chỉ phí Sepay tháng) | ~2% | ~1.5% | 3.5%+ |
+| Onboarding | đơn giản (1 tk ngân hàng) | KYC pháp nhân phức tạp | KYC phức tạp | quốc tế, cần USD |
+| Webhook | đơn giản (HTTP POST) | HMAC signature dance | HMAC signature dance | webhook + signing secret |
+| User UX | quét VietQR bằng app banking | redirect MoMo app | redirect web | redirect Stripe |
+| Phù hợp 1-time event payment | rất phù hợp | OK | OK | dư thừa |
+
+**Sepay** là service trung gian Việt Nam: monitor tài khoản ngân hàng → khi có giao dịch chuyển khoản đến với "transfer description" khớp mã đơn → gửi webhook cho server. KHÔNG cần tích hợp gateway phức tạp.
+
+**VietQR** là chuẩn QR thanh toán liên ngân hàng do NAPAS phát hành (format EMV QR Code). Mọi app banking VN đều scan được.
+
+**Phù hợp Memoraize** vì:
+- Host trả 1 lần / event → không cần card-on-file, không cần subscription
+- Phí giao dịch = 0 → margin cao trên 199k–699k VND
+- UX quen thuộc với người Việt: quét QR bằng app ngân hàng
+
+---
+
+## 2. CHUẨN BỊ — INFRASTRUCTURE
+
+### 2.1 Tài khoản Sepay
+
+1. Đăng ký tài khoản tại https://sepay.vn
+2. Tạo "Bank Connection" cho 1 tài khoản ngân hàng nhận tiền (Vietcombank/MBBank/TPBank/ACB/...)
+3. Sepay sẽ poll tài khoản qua API ngân hàng (cần login banking lần đầu để authorize)
+4. Lấy:
+   - **API Key** (Bearer token để gọi Sepay HTTP API nếu cần)
+   - **Webhook secret** (token Sepay gửi trong Authorization header)
+5. Cấu hình webhook URL: `https://api.memoraize.vn/api/webhooks/sepay`
+
+### 2.2 Environment variables
+
+```yaml
+# Sepay
+SEPAY_API_KEY=                       # nếu dùng Sepay HTTP API (optional)
+SEPAY_WEBHOOK_SECRET=                # required — verify webhook authenticity
+SEPAY_BANK_ACCOUNT=                  # ví dụ: 0123456789
+SEPAY_BANK_CODE=                     # ví dụ: MBBank | Vietcombank | TPBank | ACB
+SEPAY_BANK_BIN=                      # NAPAS BIN code, ví dụ: 970422 (MBBank)
+SEPAY_ACCOUNT_HOLDER=                # tên chủ tài khoản (in trên QR)
+```
+
+### 2.3 Bank BIN reference (NAPAS)
+
+| Bank | Code | BIN |
+|---|---|---|
+| Vietcombank | VCB | 970436 |
+| BIDV | BIDV | 970418 |
+| Vietinbank | CTG | 970415 |
+| Agribank | AGRIBANK | 970405 |
+| MBBank | MB | 970422 |
+| Techcombank | TCB | 970407 |
+| ACB | ACB | 970416 |
+| TPBank | TPB | 970423 |
+| VPBank | VPB | 970432 |
+
+Đầy đủ: https://sepay.vn/lap-trinh-vien.html
+
+---
+
+## 3. VIETQR FORMAT
+
+Có 2 cách generate QR cho user scan:
+
+### 3.1 Phương án A — Sepay QR Image (recommended cho v1)
+
+Sepay provide URL ảnh QR public, không cần auth:
+
+```
+https://qr.sepay.vn/img?
+    acc={SEPAY_BANK_ACCOUNT}
+    &bank={SEPAY_BANK_CODE}
+    &amount={final_amount_vnd}
+    &des={sepay_order_id}
+    &template=compact
+```
+
+BE chỉ cần build URL này, lưu vào `payments.sepay_qr_url`, FE hiển thị trực tiếp.
+
+**Pros:** Cực đơn giản, không cần build VietQR string, Sepay handle render.
+**Cons:** Phụ thuộc Sepay uptime cho ảnh QR.
+
+### 3.2 Phương án B — Tự build VietQR string
+
+Chuẩn NAPAS EMV QR Code TLV format. Phức tạp hơn. Defer phương án này sang v2 nếu cần độc lập với Sepay.
+
+Tham khảo: https://www.napas.com.vn/wp-content/uploads/2020/09/QR_NAPAS-VIETQR_v1.0.pdf
+
+---
+
+## 4. ORDER ID CONVENTION
+
+`sepay_order_id` là chuỗi xuất hiện trong "transfer description" khi user chuyển tiền. Sepay match theo substring.
+
+**Yêu cầu:**
+- ≤ 25 ký tự (giới hạn description ngân hàng — thực tế nên ≤ 20)
+- Alphanumeric (không dấu, không space, không special chars — vài bank strip)
+- UNIQUE toàn hệ thống (UNIQUE constraint trong DB)
+- Đọc được — host có thể type tay nếu copy-paste lỗi
+
+**Format đề xuất:**
+
+```
+MEMO + base36(timestamp_ms last 6 digits) + base36(random 4 digits)
+
+Ví dụ: MEMOA8K3M2F7Y9
+```
+
+Java implementation:
+
+```java
+public String generateOrderId() {
+    long t = System.currentTimeMillis() % 1_000_000L;
+    String tPart = Long.toString(t, 36).toUpperCase();
+    String rPart = Long.toString(ThreadLocalRandom.current().nextLong(36*36*36*36), 36).toUpperCase();
+    return ("MEMO" + tPart + rPart).substring(0, 14);
+}
+```
+
+Trên `payments` table có `UNIQUE INDEX` đảm bảo không trùng.
+
+---
+
+## 5. PAYMENT FLOW END-TO-END
+
+```
+┌────────┐   1. POST /api/payments       ┌──────────┐
+│   FE   │ ─────────────────────────────▶│    BE    │
+│ (Host) │  { event_id, plan_slug,       │          │
+│        │    coupon_code? }             │  - validate
+│        │                               │  - calc price (coupon)
+│        │                               │  - gen order_id
+│        │                               │  - save Payment (status=pending)
+│        │                               │  - build Sepay QR URL
+│        │   2. { payment_id,            │          │
+│        │ ◀───── qr_image_url,          │          │
+│        │        sepay_order_id,        │          │
+│        │        final_amount_vnd,      │          │
+│        │        expires_at }           │          │
+│        │                               │          │
+│        │   3. Render QR + countdown    │          │
+│        │   4. Poll GET /api/payments/:id every 3s │
+│        │      until status=paid OR expired         │
+└───┬────┘                               └──────────┘
+    │
+    │ 5. User scan QR with bank app, transfer
+    ▼
+┌────────────────────────────────────────────────────┐
+│         Vietcombank / MBBank / etc.                │
+│  - Chuyển khoản amount với content = order_id      │
+└────────────┬───────────────────────────────────────┘
+             │
+             │ 6. Bank reflects transaction
+             ▼
+┌────────────────────────────────────────────────────┐
+│                    SEPAY                            │
+│  - Monitor account (poll bank API)                  │
+│  - Detect incoming transfer matching order_id       │
+│  - Forward to webhook                               │
+└────────────┬───────────────────────────────────────┘
+             │
+             │ 7. POST https://api.memoraize.vn/api/webhooks/sepay
+             │    Authorization: Apikey {SEPAY_WEBHOOK_SECRET}
+             │    Body: { content, transferAmount, transactionDate, ... }
+             ▼
+┌──────────┐
+│    BE    │
+│          │  8. Verify Authorization header (constant-time)
+│          │  9. Parse content → find order_id
+│          │ 10. Find Payment by sepay_order_id
+│          │ 11. Idempotency: if status=paid → return 200 (already processed)
+│          │ 12. Verify transferAmount == final_amount_vnd (tolerance=0)
+│          │ 13. @Transactional:
+│          │     - Payment: status=paid, paid_at, sepay_transaction_id
+│          │     - Create EventSubscription (status=active, lifetime)
+│          │     - Expire any prior active sub for this event
+│          │     - Increment coupon.used_count + CouponRedemption row
+│          │ 14. Push SSE "subscription.activated" (optional)
+│          │ 15. Async: send receipt email
+│          │ 16. Return 200 OK to Sepay
+└────┬─────┘
+     │
+     │ 17. FE poll thấy status=paid → reload event/permissions → UI cập nhật
+     ▼
+┌────────┐
+│   FE   │  Show "Thanh toán thành công" + redirect dashboard
+└────────┘
+```
+
+---
+
+## 6. WEBHOOK CONTRACT (Sepay → BE)
+
+### 6.1 Sepay request shape
+
+Sepay gửi `POST` JSON tới webhook URL. Header authentication:
+
+```
+POST /api/webhooks/sepay
+Authorization: Apikey {SEPAY_WEBHOOK_SECRET}
+Content-Type: application/json
+```
+
+Body (Sepay docs):
+
+```json
+{
+  "id": 92704,
+  "gateway": "MBBank",
+  "transactionDate": "2026-05-16 14:23:45",
+  "accountNumber": "0123456789",
+  "code": null,
+  "content": "MEMOA8K3M2F7Y9 chuyen khoan",
+  "transferType": "in",
+  "transferAmount": 349000,
+  "accumulated": 0,
+  "subAccount": null,
+  "referenceCode": "FT26136123456789",
+  "description": "MEMOA8K3M2F7Y9 chuyen khoan"
+}
+```
+
+Field quan trọng:
+- `content` / `description` — chứa `sepay_order_id` (substring match)
+- `transferType` — phải là `"in"` (tránh xử lý transaction outgoing)
+- `transferAmount` — VND integer
+- `referenceCode` — bank reference, lưu vào `sepay_transaction_id`
+- `id` — Sepay internal ID, dùng làm dedupe key phụ
+
+### 6.2 BE webhook handler
+
+```java
+@PostMapping("/api/webhooks/sepay")
+public ResponseEntity<?> handle(
+        @RequestHeader(value = "Authorization", required = false) String authHeader,
+        @RequestBody SepayWebhookPayload payload) {
+
+    // 1. Verify authorization
+    String expected = "Apikey " + sepayWebhookSecret;
+    if (!MessageDigest.isEqual(
+            (authHeader == null ? "" : authHeader).getBytes(),
+            expected.getBytes())) {
+        throw new UnauthorizedException("Invalid webhook signature");
+    }
+
+    // 2. Reject non-incoming
+    if (!"in".equalsIgnoreCase(payload.getTransferType())) {
+        return ResponseEntity.ok().build();   // ignore, không phải lỗi
+    }
+
+    // 3. Extract order ID
+    String orderId = extractOrderId(payload.getContent());
+    if (orderId == null) {
+        log.warn("Sepay webhook with no recognizable order_id: {}", payload.getId());
+        return ResponseEntity.ok().build();   // ignore, không match đơn nào
+    }
+
+    paymentService.handleSepayWebhook(orderId, payload);
+    return ResponseEntity.ok().build();
+}
+```
+
+Extract order ID:
+
+```java
+private static final Pattern ORDER_PATTERN = Pattern.compile("\\bMEMO[A-Z0-9]{10,14}\\b");
+
+String extractOrderId(String content) {
+    if (content == null) return null;
+    Matcher m = ORDER_PATTERN.matcher(content.toUpperCase());
+    return m.find() ? m.group() : null;
+}
+```
+
+---
+
+## 7. IDEMPOTENCY — CỰC KỲ QUAN TRỌNG
+
+Webhook có thể được gọi nhiều lần (Sepay retry, network glitch, manual resend từ Sepay dashboard). Handler PHẢI idempotent.
+
+### 7.1 Rule
+
+```
+1. Tìm Payment by sepay_order_id
+2. NẾU payment.status == 'paid':
+     - Compare payload.referenceCode vs payment.sepay_transaction_id
+     - Nếu KHỚP → đã xử lý, return 200 OK (không làm gì thêm)
+     - Nếu KHÁC → log warning (Sepay gửi 2 transaction khác nhau cho cùng order?
+                                  Có thể là user paid 2 lần — cần manual review)
+   ENDIF
+3. NẾU payment.status == 'pending':
+     - Verify amount (next section)
+     - Activate trong transaction
+4. NẾU payment.status == 'expired' / 'failed' / 'cancelled':
+     - User chuyển tiền muộn → reactivate hay refund? Xem section 8.3
+```
+
+### 7.2 DB level idempotency
+
+`payments.sepay_transaction_id` có UNIQUE constraint sau khi paid:
+
+```sql
+CREATE UNIQUE INDEX idx_payments_sepay_txn_unique
+    ON payments(sepay_transaction_id)
+    WHERE sepay_transaction_id IS NOT NULL;
+```
+
+Nếu transaction handler insert 2 lần → 2nd lần UNIQUE violation → rollback → vẫn an toàn.
+
+---
+
+## 8. EDGE CASES
+
+### 8.1 Amount mismatch
+
+Tolerance = 0. Bank chuyển khoản nguyên đơn vị VND, không có rounding.
+
+| Scenario | Action |
+|---|---|
+| `transferAmount > final_amount_vnd` | log warning, KHÔNG activate auto. Manual review (refund chênh lệch?) |
+| `transferAmount < final_amount_vnd` | Reject — không kích hoạt. User cần chuyển bù hoặc liên hệ support |
+| `transferAmount == final_amount_vnd` | Activate |
+
+V1 đơn giản: nếu mismatch → mark payment `status=failed`, log alert (manual handle). FE poll → hiện "Số tiền chưa khớp, vui lòng liên hệ hỗ trợ".
+
+### 8.2 Late payment (paid sau khi expired)
+
+User chuyển tiền muộn (sau 30 phút expiry). Webhook về với matching order_id nhưng `payment.status=expired`.
+
+Quyết định v1: **Activate vẫn được** (user đã thực sự trả tiền). Logic:
+
+```java
+if (payment.getStatus() == PaymentStatus.EXPIRED) {
+    // User paid late but still valid intent
+    // Verify amount khớp → reactivate
+    if (payment.getFinalAmountVnd() == payload.getTransferAmount()) {
+        activatePayment(payment, payload);
+    } else {
+        // Amount different → refund or manual review
+        markFailed(payment, "Late payment with mismatched amount");
+    }
+}
+```
+
+### 8.3 Duplicate transaction từ user
+
+User chuyển 2 lần cùng order_id (ví dụ scan QR 2 lần). Sepay sẽ gửi 2 webhook khác `transactionDate` + `referenceCode`.
+
+- Webhook 1 → activate payment thành công
+- Webhook 2 → payment.status=paid → idempotency check phát hiện `referenceCode` khác → log warning, return 200
+
+Không refund tự động. Email alert admin để xử lý refund thủ công.
+
+### 8.4 Webhook không bao giờ về
+
+User trả tiền nhưng webhook bị mất (Sepay down, BE down, network). Phòng ngừa:
+
+1. **Sepay dashboard manual resend** — Sepay có UI để resend webhook
+2. **Polling fallback (v2)** — Scheduler chạy mỗi 5 phút check pending payments quá 5 phút, gọi Sepay API list transactions để self-reconcile
+3. **Support tool (admin v2)** — endpoint manual `POST /api/admin/payments/:id/force-activate` với reason
+
+V1: phụ thuộc Sepay dashboard. Document quy trình cho support team.
+
+### 8.5 Coupon race condition
+
+User dùng coupon có `max_uses=1`. 2 user submit cùng lúc:
+
+```java
+@Transactional
+public Discount validateAndReserve(Coupon coupon, UUID userId) {
+    Coupon locked = couponRepository.findByIdForUpdate(coupon.getId());  // SELECT FOR UPDATE
+    if (locked.getUsedCount() >= locked.getMaxUses()) {
+        throw new CouponUsageExceededException();
+    }
+    // KHÔNG tăng used_count ở đây — chỉ tăng khi webhook xác nhận paid
+    return calcDiscount(locked);
+}
+```
+
+→ Cả 2 user pass validation, đều nhận discount. Khi webhook về cho user A trước → activate, tăng `used_count` = 1. User B trả sau → webhook về → check `used_count >= max_uses` → reject coupon, charge full price hoặc đánh dấu payment fail → refund (manual).
+
+Trade-off: chấp nhận có race ở `validate` để giữ UX đơn giản. Mạnh hơn: lock pending coupon ở `payment` create time và release nếu expire — overengineered v1.
+
+---
+
+## 9. FE INTEGRATION
+
+### 9.1 Create payment + show QR
+
+```typescript
+const { data } = await api.post('/payments', {
+  event_id: eventId,
+  plan_slug: 'special_day',
+  coupon_code: couponCode || undefined,
+});
+// data = { payment_id, qr_image_url, final_amount_vnd, sepay_order_id, expires_at }
+
+setPayment(data);  // open modal with QR
+```
+
+### 9.2 Polling status
+
+```typescript
+const { data } = useQuery({
+  queryKey: ['payment', paymentId],
+  queryFn: () => api.get(`/payments/${paymentId}`),
+  refetchInterval: (q) => {
+    const status = q.state.data?.data?.status;
+    if (status === 'pending') return 3000;   // 3s
+    return false;                             // stop polling
+  },
+});
+```
+
+Khi `status === 'paid'` → invalidate React Query cache `['events', eventId, 'permissions']` để FE refresh feature gating.
+
+### 9.3 QR display
+
+- Hiển thị QR image (object-fit: contain, kích thước tối thiểu 280x280px để app banking nhận diện tốt)
+- Hiển thị: số tiền VND format, tên chủ tài khoản, số tài khoản, ngân hàng, **transfer description = order_id** (BIGGEST + copy-to-clipboard button)
+- Hiển thị countdown đến `expires_at`
+- Nút "Tôi đã chuyển khoản" → manual force-poll (gọi `GET /api/payments/:id`)
+- Nút "Hủy" → POST `/api/payments/:id/cancel` (optional v2)
+
+### 9.4 UX micro-copy gợi ý
+
+```
+Title:        "Quét QR để thanh toán {plan_name_vn}"
+Amount:       "349.000 đ"
+Note ribbon:  "QUAN TRỌNG: Khi chuyển khoản, ghi đúng nội dung: MEMOA8K3M2F7Y9"
+Status badge: "Đang chờ thanh toán... (còn 24:30)"
+Success:      "Thanh toán thành công! 🎉  Sự kiện đã nâng cấp."
+Expired:      "Mã đã hết hạn. Vui lòng tạo lại."
+```
+
+---
+
+## 10. RECEIPT EMAIL
+
+Sau khi payment `paid`, trigger async email qua Resend:
+
+```
+To: user.email
+Subject: Hóa đơn Memoraize — {event.title}
+
+Cảm ơn bạn đã sử dụng Memoraize!
+
+Sự kiện:      {event.title}
+Gói:          {plan.name_vn}
+Số tiền:      {final_amount_vnd} VND
+Mã giao dịch: {payment.sepay_transaction_id}
+Ngày:         {paid_at}
+
+Sự kiện của bạn đã được nâng cấp ngay lập tức.
+
+→ Xem sự kiện: https://memoraize.vn/events/{event_id}
+```
+
+Template HTML đặt tại `backend/src/main/resources/email-templates/payment-receipt.html`.
+
+---
+
+## 11. SANDBOX vs PRODUCTION
+
+Sepay không có sandbox riêng (theo tài liệu hiện tại). Phương án test:
+
+| Cách | Phù hợp |
+|---|---|
+| **Test với amount nhỏ** (1000 VND) trên tài khoản thật | Smoke test production setup |
+| **Mock webhook locally** — gọi `curl -X POST http://localhost:8080/api/webhooks/sepay` với payload mẫu | Unit/integration test toàn bộ logic |
+| **Sepay test mode** (nếu có) | Theo Sepay docs cập nhật |
+
+Khuyến nghị: integration test dùng mock webhook 100%. Production smoke test: tạo payment 1000 VND, chuyển khoản, verify activate.
+
+---
+
+## 12. CHECKLIST TRƯỚC KHI LAUNCH
+
+### Setup
+- [ ] Sepay account active, bank connection verified
+- [ ] Webhook URL whitelisted in Sepay dashboard
+- [ ] Env vars set cho production
+- [ ] DNS + HTTPS cho `api.memoraize.vn`
+
+### Code
+- [ ] `Payment` entity + migration applied
+- [ ] `EventSubscription` entity + migration applied
+- [ ] `Coupon` + `CouponRedemption` entities applied
+- [ ] `Plan` table seeded (4 rows)
+- [ ] `PaymentService.createPayment()` — atomic, validates duplicate active sub
+- [ ] `PaymentService.handleSepayWebhook()` — idempotent với UNIQUE constraint
+- [ ] `CouponService.validate()` — check active, expires, max_uses, applicable_plan, user-not-redeemed
+- [ ] Order ID generator — collision-resistant + DB UNIQUE constraint
+- [ ] Pending payment cleanup scheduler (5 min interval)
+- [ ] Receipt email template + Resend wiring
+
+### Security
+- [ ] Webhook handler verifies `Authorization` constant-time
+- [ ] `/api/webhooks/sepay` is public (no JWT filter) but NOT rate-limited (Sepay retries)
+- [ ] No PII / amount logged at INFO level
+- [ ] Rate limit `/api/payments` (5 req/min/user) tránh DoS tạo QR
+
+### Testing
+- [ ] Unit: order ID format, amount calc with coupon, plan validation
+- [ ] Integration: full flow create → webhook → activate (Testcontainers Postgres)
+- [ ] Edge: late payment, amount mismatch, duplicate webhook, expired payment, race condition coupon
+- [ ] Manual: real bank transfer 1000 VND → verify webhook → activate
+
+### Observability
+- [ ] Log every webhook with order_id + payload.id (for debugging)
+- [ ] Alert nếu webhook 4xx/5xx response rate cao
+- [ ] Daily report: payments by status, revenue
+- [ ] Manual reconciliation tool for support
+
+---
+
+## 13. UNRESOLVED QUESTIONS
+
+1. **Refund process** — Sepay không có API refund tự động. V1: refund thủ công qua Internet Banking + admin tool đánh dấu `payment.status=refunded`. Cần thiết kế UI cho user request refund không?
+2. **Multi-bank support** — User muốn chuyển từ ngân hàng khác có dễ scan VietQR không? VietQR liên ngân hàng nên YES, nhưng cần test.
+3. **Upgrade path** — User đã mua `memory` (199k), muốn upgrade lên `special_day` (349k). Trả full 349k hay chênh lệch 150k? Đề xuất v1: full price, đơn giản. V2: prorate.
+4. **Sepay phí dịch vụ** — Sepay charge bao nhiêu/tháng? Cần check pricing trước launch.
+5. **Compliance** — Hoá đơn điện tử (e-invoice) theo luật VN — có cần xuất VAT invoice không cho B2B? Defer v2.

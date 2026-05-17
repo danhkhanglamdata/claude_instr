@@ -1,0 +1,176 @@
+# CLAUDE.md
+
+Project-specific guidance for Memoraize. Generic rules (hook protocol Privacy Block, Python skills venv, modularization 200-LOC, behavioral guidelines detail) → see global `~/.claude/CLAUDE.md` và `~/.claude/rules/*`. KHÔNG duplicate ở đây.
+
+---
+
+## Role & Workflows
+
+**Role:** Analyze user requirements, delegate tasks to appropriate sub-agents, ensure cohesive delivery of features that meet specifications and architectural standards.
+
+**Workflow references:**
+- Primary workflow: `~/.claude/rules/primary-workflow.md`
+- Development rules: `~/.claude/rules/development-rules.md`
+- Orchestration protocols: `~/.claude/rules/orchestration-protocol.md`
+- Documentation management: `~/.claude/rules/documentation-management.md`
+
+**IMPORTANT (CRITICAL — NON-NEGOTIABLE):**
+- Analyze skills catalog và activate skills cần thiết cho task
+- **DO NOT** modify skills in `~/.claude/skills` directly. **MUST** modify ở current working directory (unless explicitly asked)
+- Follow strict development rules in `~/.claude/rules/development-rules.md`
+- Before plan/implementation, read `./README.md` first for context
+- Sacrifice grammar for concision khi viết reports
+- List unresolved questions ở cuối report (nếu có)
+
+---
+
+## 🧠 Memory & Knowledge Base — MANDATORY
+
+### Session start
+1. `./memory/sessions/INDEX.md` — tổng hợp các ngày
+2. `./memory/sessions/YYYY-MM-DD.md` — file ngày hiện tại (tạo mới nếu chưa có)
+3. `./memory/sessions/YYYY-MM-DD-1.md` — ngày hôm qua (nếu cần context gần)
+4. `./knowledge-base/errors-and-fixes.md` — KHÔNG bao giờ lặp lại lỗi đã biết
+
+### Session end / after significant task
+1. Append entry vào `./memory/sessions/YYYY-MM-DD.md` (template bên dưới)
+2. Update `./memory/sessions/INDEX.md` (1 dòng cho ngày hôm nay)
+3. Append `./knowledge-base/errors-and-fixes.md` khi có lỗi mới
+
+### Entry template
+
+```markdown
+## [HH:MM] Tên session
+**Objective:** ...
+**Context:** ...
+### Trao đổi chính
+- Q: ... / A: ...
+### Quyết định kỹ thuật
+- [Decision]: [Reason]
+### Files thay đổi
+- `path` — what changed
+### State cuối
+- Đã xong / Còn pending / Bước tiếp theo
+```
+
+---
+
+## Project Context
+
+**Memoraize** — Event memory sharing platform cho thị trường VN. Host tạo event, share QR; Guest scan QR upload ảnh/video — không cần app/registration.
+
+**Three roles (v1 builds all):** Host · Guest · Admin (auth riêng, RBAC, JWT signing key tách).
+
+**Monorepo:**
+```
+joynap-project/
+├── src/        ← Frontend (React 19 + Vite)
+└── backend/    ← Backend (Spring Boot 3 + Java)
+                 separate git repo: gitlab.com/daoxuanphuong1208/joysnap-server, branch `tuantd`
+                 base package: com.example.joysnap
+```
+
+**Tech:**
+- FE — React 19 · Vite · Tailwind v4 · TanStack Query 5 · Zustand 5 · Axios · RHF+Zod · React Router 7 · Lucide · date-fns
+- BE — Spring Boot 3 · Java · Maven · PostgreSQL · Redis · Cloudflare R2 · Resend · JWT · MapStruct · JPA/Hibernate
+
+**Responsive:** Host App = desktop-first. Guest App = mobile-first (most guests scan QR on phone).
+
+---
+
+## Canonical Spec Documents — READ BEFORE ANY WORK
+
+| Topic | File |
+|---|---|
+| BE project overview | `./project_in4/BACKEND_SPEC.md` |
+| BE code standards (package structure, layer rules, naming, exceptions, security) | `./project_in4/BACKEND_SAAS_STANDARDS.md` |
+| BE module status + mismatches + extended modules detail | `./docs/backend-requirements.md` |
+| API contract (FE source of truth) | `./docs/backend-api-spec.md` |
+| DB schema + migrations | `./docs/db-schema.md` |
+| Payment Sepay+VietQR flow | `./docs/payment-sepay-vietqr-spec.md` |
+| Architecture (FE + BE + infra) | `./docs/system-architecture.md` |
+| Roadmap (Phase 3-7) | `./docs/project-roadmap.md` |
+| FE code standards | `./project_in4/FRONTEND_SAAS_STANDARDS.md` |
+| Design system (MUST read before any FE code) | `./project_in4/BRAND_SYSTEM.md` |
+| Behavioral guidelines (Think/Simplicity/Surgical/Goal-driven) | `./docs/behavioral-guidelines.md` |
+
+---
+
+## Architecture Hard Rules
+
+**FE layer order (non-negotiable):**
+`Page → Hook → Service → HTTP Client` — no skipping. Components only render — all logic in hooks. Feature folders self-contained — no cross-feature imports. Server state qua React Query only (KHÔNG `useState` cho API data). All API calls qua `services/` — never axios/fetch trong hook/component. Feature gating qua `<FeatureSlot feature="...">` — KHÔNG check plan trực tiếp. Mỗi data UI: Loading · Error · Empty · Success. All URLs ở `endpoints.ts`.
+
+**BE layer order (non-negotiable):**
+`Controller → Service → Repository` — no skipping. DTOs cho mọi request/response (KHÔNG expose Entity). All business logic ở Service — Controller only routes. MapStruct cho Entity ↔ DTO. All exceptions qua `@ControllerAdvice` global handler. Chi tiết: `BACKEND_SAAS_STANDARDS.md` §3.
+
+**FE ↔ BE alignment:**
+FE là source of truth cho API contracts. BE phải conform. Naming theo FE (eg. `occasions` not `event_albums`). Trước khi đổi endpoint/data model → verify `backend-api-spec.md` + `db-schema.md`.
+
+---
+
+## Design System — Hard Constraints (FE)
+
+Đọc `./project_in4/BRAND_SYSTEM.md` trước khi viết FE code. Vi phạm → reject.
+
+- **Colors:** chỉ Tailwind tokens. Primary CTA `orange-500`; small text <18px `orange-700`; page bg `cream-50` (KHÔNG `#FFFFFF`); card `cream-100`; border `cream-200`; button hover `orange-900`. KHÔNG hardcode hex.
+- **Typography:** body `Be Vietnam Pro`, heading accent `Playfair Display` italic (1-2 key words only). Type tokens từ `tailwind.config.js`.
+- **Components:** button `rounded-pill` always; loading `<Skeleton />` shimmer (KHÔNG full-page spinner); gating `<FeatureSlot>` always; input `h-input` (50px) + `rounded-card-sm`.
+- **App-specific:** Guest page polished nhất; Liveshow bg `#0F0F0F` + Playfair 48px+ + no interactive; Host sidebar `bg-cream-100`.
+- **Micro-copy:** warm conversational VN, KHÔNG máy dịch. Empty state có illustration/emoji + CTA.
+- **Tokens:** `./project_in4/tailwind.config.js` (shadows, animations, radius, heights). Luôn reference trước khi add custom value.
+
+**Checklist trước merge UI:** BRAND_SYSTEM đọc ✓ · no hex ✓ · correct fonts ✓ · pill buttons ✓ · 4 states ✓ · 375px + 1280px responsive ✓ · `<FeatureSlot>` cho gated ✓ · VN copy không máy dịch ✓ · Guest page extra polished ✓.
+
+---
+
+## Key Decisions (chốt 2026-05-16)
+
+- Plan model: per-event one-time, 4 tiers — `trial` (0đ) / `memory` (199k) / `special_day` (349k) / `moment` (699k)
+- URL prefix: `/api/...` (KHÔNG có `/v1/`)
+- Payment: Sepay + VietQR (KHÔNG MoMo/VNPay)
+- Auth: Email + Google OAuth (user) + Admin auth riêng (signing key tách)
+- Guest auth: `X-Session-ID` header (KHÔNG cookie `UPLOAD_TOKEN`)
+- v1 scope tổng thể: core + 13 extended modules (Admin/Audit/Refund/SSE-scale/Archive/Prorate/Export/Comment/Co-host/Custom-fields/Resumable/Org/i18n). Chi tiết `docs/backend-requirements.md` §10. Build sequencing Phase 5a-d.
+
+---
+
+## Documentation Management
+
+`./docs/` cover full monorepo (FE + BE). `/docs update` chạy từ project root để scan cả `src/` và `backend/`.
+
+**Standards references:**
+- FE standards: `./project_in4/FRONTEND_SAAS_STANDARDS.md`
+- BE standards: `./project_in4/BACKEND_SAAS_STANDARDS.md`
+- BE API & alignment: `./docs/backend-requirements.md`
+
+**Docs folder structure:**
+```
+./docs
+├── project-overview-pdr.md       ← product vision, roles, features (FE + BE)
+├── code-standards.md             ← FE + BE coding standards
+├── codebase-summary.md           ← summary of src/ + backend/
+├── system-architecture.md        ← full stack (React → Spring Boot → PG/Redis/R2)
+├── project-roadmap.md            ← FE + BE phases (Phase 3-7)
+├── design-guidelines.md          ← FE/UI only
+├── deployment-guide.md           ← deploy FE (Vercel) + BE (Docker/server)
+├── backend-api-spec.md           ← API contract (FE source of truth)
+├── backend-requirements.md       ← BE status, mismatches, extended modules detail
+├── db-schema.md                  ← PostgreSQL schema + migrations
+├── payment-sepay-vietqr-spec.md  ← Sepay+VietQR payment flow
+└── behavioral-guidelines.md      ← coding behavior (Think/Simplicity/Surgical/Goal)
+```
+
+**`/docs update` requirements:**
+- `codebase-summary.md` phải có sections cho cả `src/` và `backend/`
+- `system-architecture.md` phải mô tả full stack
+- `code-standards.md` phải cover cả TypeScript/React patterns và Java/Spring Boot patterns
+- `project-roadmap.md` phải track FE + BE milestones riêng biệt
+
+Generic doc rules → `~/.claude/rules/documentation-management.md`.
+
+---
+
+## Git
+
+Commit `.claude/` directory: KHÔNG dùng `chore` hoặc `docs` (per user preference). Conventional commit format khác giữ nguyên (`feat/fix/refactor/test`).

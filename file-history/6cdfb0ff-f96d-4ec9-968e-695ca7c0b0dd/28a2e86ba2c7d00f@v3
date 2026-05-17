@@ -1,0 +1,39 @@
+# Sessions: 2026-05-12
+
+---
+
+## [20:47] Session Start — Project Familiarization
+
+**Objective:** Read session history, errors log, and key docs to get full project context.
+
+### Quyết định kỹ thuật
+- No new decisions — read-only session start.
+
+### State cuối
+- Đã xong: Read INDEX.md, 2026-05-11.md, README, errors-and-fixes.md, codebase-summary.md, project-roadmap.md.
+- Còn pending: Chờ user task.
+- Bước tiếp theo gợi ý: Ready for user's next request.
+---
+
+## [Current] Project Familiarization for Codex
+
+**Objective:** Learn current repo state before any implementation.
+
+**Context:** User asked "learn project first".
+
+### Main exchange
+- Q: Learn project first.
+- A: Read required memory/logs, README, .claude/CLAUDE.md, brand system, docs, package/scripts, source entry points, current git status, and direct source searches.
+
+### Technical decisions
+- No implementation decisions. Read-only discovery.
+- Treat README/docs from May 8-11 as current baseline, but verify source directly when docs conflict.
+
+### Files changed
+- `memory/sessions/2026-05-12.md` - appended this familiarization entry.
+- `memory/sessions/INDEX.md` - update May 12 row if needed.
+
+### Final state
+- Done: Project context loaded.
+- Pending: User's next task.
+- Suggested next: For implementation, read affected files and use existing Page -> Hook -> Service -> HTTP Client pattern.

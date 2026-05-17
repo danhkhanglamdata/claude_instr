@@ -1,0 +1,124 @@
+import React from 'react';
+import { Button } from '../../../../../components/ui/Button';
+import { Check, ChevronRight } from 'lucide-react';
+import { cn } from '../../../../../utils';
+import { WizardFormData } from './StepInfo';
+import { TEMPLATES, StepTemplate } from './StepTemplate';
+import { APP_DOMAIN } from '../../../../../config/external-urls';
+
+const COLOR_OPTIONS: Array<{ name: string; value: string; bg: string }> = [
+  { name: 'Cam nắng', value: '#FF6B35', bg: 'bg-orange-500' },
+  { name: 'Hồng nhẹ', value: '#EC4899', bg: 'bg-pink-500' },
+  { name: 'Xanh biển', value: '#3B82F6', bg: 'bg-blue-500' },
+  { name: 'Xanh lá', value: '#22C55E', bg: 'bg-green-500' },
+  { name: 'Tím mộng', value: '#8B5CF6', bg: 'bg-violet-500' },
+  { name: 'Vàng ấm', value: '#F59E0B', bg: 'bg-amber-500' },
+];
+
+interface StepReviewProps {
+  data: WizardFormData;
+  onEdit: (step: number) => void;
+  onCreate: () => void;
+  isCreating: boolean;
+}
+
+export const StepReview: React.FC<StepReviewProps> = ({ data, onEdit, onCreate, isCreating }) => {
+  const template = TEMPLATES[data.templateIndex];
+  const color = COLOR_OPTIONS.find((c) => c.value === data.primaryColor) ?? COLOR_OPTIONS[0];
+
+  const rows: Array<{ label: string; value: string; step: number }> = [
+    { label: 'Kiểu sự kiện', value: `${template?.emoji ?? ''} ${template?.name ?? '—'}`, step: 0 },
+    { label: 'Tên sự kiện', value: data.title || '(chưa nhập)', step: 1 },
+    { label: 'Đường dẫn', value: data.slug ? `${APP_DOMAIN}/${data.slug}` : '(tự động)', step: 1 },
+    { label: 'Địa điểm', value: data.location || '(chưa nhập)', step: 1 },
+    { label: 'Ngày tổ chức', value: data.date || '(chưa chọn)', step: 2 },
+    { label: 'Giờ', value: data.startTime && data.endTime ? `${data.startTime} – ${data.endTime}` : '(chưa chọn)', step: 2 },
+    { label: 'Màu chủ đạo', value: color.name, step: 2 },
+  ];
+
+  const checklist = [
+    'Chia sẻ QR cho khách mời',
+    'Bật Liveshow trong sự kiện',
+    'Kiểm tra ảnh qua tab Album',
+    'Xuất ảnh khi sự kiện kết thúc',
+  ];
+
+  return (
+    <div>
+      <h2 className="text-[22px] font-black text-warm-900 mb-1">Xem lại & Tạo sự kiện</h2>
+      <p className="text-[14px] text-warm-600 mb-6">Kiểm tra thông tin trước khi tạo.</p>
+
+      <div className="grid md:grid-cols-2 gap-5">
+        {/* Left: summary */}
+        <div className="bg-white border border-cream-200 rounded-card overflow-hidden">
+          <div className="bg-cream-100 px-4 py-2.5 border-b border-cream-200">
+            <span className="text-[11px] font-black text-warm-600 uppercase tracking-widest">Chi tiết</span>
+          </div>
+          <div className="divide-y divide-cream-200">
+            {rows.map((row) => (
+              <div key={row.label} className="flex items-center justify-between px-4 py-3">
+                <div>
+                  <p className="text-[11px] text-warm-400 font-bold uppercase tracking-widest">{row.label}</p>
+                  <p className="text-[14px] font-bold text-warm-900">{row.value}</p>
+                </div>
+                <button
+                  onClick={() => onEdit(row.step)}
+                  className="text-[11px] font-black text-orange-500 hover:text-orange-700 transition-colors ml-2 shrink-0"
+                >
+                  Sửa
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Right: plan + checklist + CTA */}
+        <div className="flex flex-col gap-4">
+          {/* Plan */}
+          <div className="bg-orange-50 border border-orange-100 rounded-card p-4">
+            <p className="text-[11px] font-black uppercase tracking-widest text-orange-700 mb-2">Gói hiện tại — Free</p>
+            <ul className="space-y-1">
+              {['1 sự kiện đang mở', 'Tối đa 200 ảnh', '500 MB dung lượng'].map((item) => (
+                <li key={item} className="flex items-center gap-2 text-[13px] text-warm-600">
+                  <Check className="w-3.5 h-3.5 text-orange-500 shrink-0" />
+                  {item}
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {/* After-create checklist */}
+          <div className="bg-white border border-cream-200 rounded-card p-4">
+            <p className="text-[11px] font-black uppercase tracking-widest text-warm-600 mb-3">Sau khi tạo</p>
+            <ul className="space-y-2">
+              {checklist.map((item) => (
+                <li key={item} className="flex items-start gap-2 text-[13px] text-warm-600">
+                  <span className="w-4 h-4 rounded border border-cream-200 mt-0.5 shrink-0 flex items-center justify-center">
+                    <span className="w-1.5 h-1.5 rounded-sm bg-cream-200" />
+                  </span>
+                  {item}
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {/* Create CTA */}
+          {!data.title && (
+            <p className="text-[12px] text-error font-bold px-1">
+              Vui lòng nhập tên sự kiện ở bước 2.
+            </p>
+          )}
+          <Button
+            size="lg"
+            className="w-full rounded-pill shadow-btn-primary"
+            onClick={onCreate}
+            isLoading={isCreating}
+            disabled={!data.title}
+          >
+            Tạo sự kiện ngay <ChevronRight className="w-5 h-5 ml-1" />
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+};

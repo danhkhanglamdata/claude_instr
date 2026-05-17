@@ -1,0 +1,239 @@
+# Backend API Specification - External Contract
+
+**Last Updated:** May 8, 2026  
+**Status:** external/future backend contract, not current repo implementation
+
+## Scope
+
+This document describes the API surface the current frontend expects or is preparing to use. The repository is currently frontend-only; there is no backend implementation in the working tree.
+
+Current frontend sources for this contract:
+
+- `src/services/api/endpoints.ts`
+- `src/services/api/auth.api.ts`
+- `src/services/api/event.api.ts`
+- `src/services/api/media.api.ts`
+- `src/services/api/client.ts`
+- `src/hooks/api/*`
+- `src/services/mock/interceptor.ts`
+
+Important current gaps:
+
+- No `src/services/api/guest.api.ts`.
+- No `useGuests` hook.
+- Real backend mode is effectively disabled while `ENV.MOCK_FALLBACK` is hardcoded to `true`.
+
+## Common Headers
+
+| Header | Applies To | Notes |
+|--------|------------|-------|
+| `Authorization: Bearer <token>` | Authenticated host requests | Added by Axios client from auth store |
+| `X-Session-ID: <uuid>` | Guest and API requests | Generated/stored as `memoraize_guest_sid` |
+
+## Auth
+
+| Method | Path | Request | Response |
+|--------|------|---------|----------|
+| POST | `/api/auth/login` | `{ email, password }` | `{ user, access_token, refresh_token }` |
+| POST | `/api/auth/register` | `{ email, password, full_name }` | `{ user, access_token, refresh_token }` |
+| POST | `/api/auth/logout` | none | `{ success: true }` |
+| POST | `/api/auth/refresh` | cookie/refresh context | `{ access_token }` |
+| POST | `/api/auth/verify-email` | `{ token }` | `{ message }` |
+| POST | `/api/auth/forgot-password` | `{ email }` | `{ message }` |
+| POST | `/api/auth/verify-reset-code` | `{ email, code }` | `{ valid: boolean }` |
+| POST | `/api/auth/reset-password` | `{ token, new_password }` | `{ message }` |
+| POST | `/api/auth/change-password` | `{ old_password, new_password }` | `{ message }` |
+| GET | `/api/auth/oauth2/google` | redirect | disabled in current mock mode |
+| POST | `/api/auth/oauth2/google` | `{ code }` | disabled in current mock mode |
+
+## Events
+
+| Method | Path | Request | Response |
+|--------|------|---------|----------|
+| GET | `/api/events` | none | `{ events: Event[], total }` |
+| POST | `/api/events` | `CreateEventPayload` | `{ event: Event }` |
+| GET | `/api/events/:id` | none | `{ event: Event }` |
+| PATCH | `/api/events/:id` | `Partial<CreateEventPayload>` | `{ event: Event }` |
+| DELETE | `/api/events/:id` | none | `{ success: true }` |
+| GET | `/api/events/:id/permissions` | none | `EventPermissions` |
+| GET | `/api/events/:id/stats` | none | `EventStats` |
+| GET | `/api/events/:id/qr` | none | `{ short_code, full_url, qr_image_url, scan_count }` |
+| GET | `/api/events/:idOrSlug` | none | `{ event: Event }` |
+| GET | `/api/e/:code` | none | `{ event: Event }` |
+
+## Export
+
+| Method | Path | Request | Response |
+|--------|------|---------|----------|
+| POST | `/api/events/:id/export` | `{ format, occasion_ids?, include_metadata }` | `{ job_id, status, estimated_seconds }` |
+| GET | `/api/exports/:jobId/status` | none | `{ status, download_url?, expires_at? }` |
+| GET | `/api/exports/:jobId/download.zip` | none | ZIP binary or redirect |
+
+## Media and Uploads
+
+| Method | Path | Request | Response |
+|--------|------|---------|----------|
+| GET | `/api/events/:eventId/media` | `?page&per_page&occasion_id&moderation_status` | `{ media: MediaItem[], pagination }` |
+| GET | `/api/occasions/:occasionId/media` | `?page&per_page&sort` | `{ media: MediaItem[], pagination }` |
+| POST | `/api/occasions/:occasionId/upload/presign` | `{ filename, mime_type, file_size_bytes, is_anonymous }` | `PresignResponse` |
+| POST | `/api/occasions/:occasionId/upload/confirm` | `{ media_id, display_name, content?, bg_style? }` | `{ media: MediaItem }` |
+| DELETE | `/api/media/:mediaId` | none | `{ success: true }` |
+| PATCH | `/api/media/:mediaId/approve` | none | `{ media: MediaItem }` |
+| PATCH | `/api/media/:mediaId/reject` | optional `{ reason }` | `{ media: MediaItem }` |
+
+## Live SSE
+
+| Method | Path | Response |
+|--------|------|----------|
+| SSE | `/api/e/:eventId/liveshow/media/stream` | `text/event-stream` messages |
+
+Expected message format:
+
+```text
+data: {"type":"media.added","media":{...}}
+```
+
+Current frontend behavior:
+
+- `useLiveEventMedia` uses mock media when `MOCK_FALLBACK`, dev mode, or forced mock mode is active.
+- It opens `EventSource` only when those mock conditions are false.
+- On SSE error, it falls back to mock media.
+
+## Data Models
+
+### User
+
+```ts
+{
+  id: string;
+  email: string;
+  full_name: string;
+  avatar_url?: string | null;
+  plan: 'free' | 'event' | 'business';
+}
+```
+
+### Event
+
+```ts
+{
+  id: string;
+  title: string;
+  subtitle: string | null;
+  slug: string;
+  event_type: 'default' | 'wedding' | 'birthday' | 'party' | 'conference' | 'corporate' | 'travel' | 'yearbook' | 'other' | 'custom';
+  cover_image_url: string | null;
+  status: 'active' | 'closed';
+  starts_at: string | null;
+  location: string | null;
+  is_public: boolean;
+  access_password?: string;
+  settings: EventSettings;
+  occasions: Occasion[];
+  media_count?: number;
+  storage_used_bytes?: number;
+  qr_code_url?: string;
+  subscription?: { plan_name: 'free' | 'event' | 'business'; expires_at: string | null };
+}
+```
+
+### Occasion
+
+```ts
+{
+  id: string;
+  event_id: string;
+  name: string;
+  is_default: boolean;
+  media_count: number;
+}
+```
+
+### MediaItem
+
+```ts
+{
+  id: string;
+  occasion_id: string;
+  event_id: string;
+  type: 'image' | 'video' | 'text';
+  r2_url: string;
+  thumbnail_url: string | null;
+  mime_type: string;
+  file_size_bytes: number;
+  width?: number;
+  height?: number;
+  duration_seconds?: number;
+  display_name: string | null;
+  content?: string;
+  bg_style?: string;
+  moderation_status: 'pending' | 'approved' | 'rejected';
+  uploaded_at: string;
+}
+```
+
+### EventPermissions
+
+```ts
+{
+  plan_name: 'free' | 'event' | 'business';
+  permissions: {
+    allow_occasions: boolean;
+    allow_anonymous: boolean;
+    allow_custom_fields: boolean;
+    allow_export: boolean;
+    allow_moderation: boolean;
+    allow_branding: boolean;
+    max_occasions: number;
+    occasions_used: number;
+    max_storage_bytes: number;
+    storage_used_bytes: number;
+    storage_used_percent: number;
+  };
+}
+```
+
+### EventStats
+
+```ts
+{
+  total_media: number;
+  total_contributors: number;
+  storage_used_bytes: number;
+  storage_used_gb: number;
+  by_occasion: Array<{ occasion_id: string; name: string; media_count: number; contributor_count: number }>;
+  recent_uploads: Array<{ uploader_name: string; occasion_title: string; uploaded_at: string; media_count: number }>;
+}
+```
+
+### PresignResponse
+
+```ts
+{
+  media_id: string;
+  presigned_url: string;
+  presigned_method: 'PUT';
+  expires_at: string;
+  required_headers: Record<string, string>;
+}
+```
+
+## Upload Flow
+
+```text
+POST /api/occasions/:occasionId/upload/presign
+PUT  <presigned_url>
+POST /api/occasions/:occasionId/upload/confirm
+```
+
+The direct upload target is external object storage, not the frontend server.
+
+## Mock vs Real Gap
+
+| Area | Current frontend behavior |
+|------|---------------------------|
+| REST | Mocked by `axios-mock-adapter` while fallback is active |
+| SSE | Client hook returns mock media in fallback/dev mode |
+| Upload | Presign/upload/confirm flow is simulated in mock mode |
+| Export | Mock status/download behavior |
+| OAuth | Disabled in mock mode |

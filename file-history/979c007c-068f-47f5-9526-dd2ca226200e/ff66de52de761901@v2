@@ -1,0 +1,36 @@
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ENV } from './config/env';
+import App from './app/App.tsx';
+import ErrorBoundary from './components/shared/ErrorBoundary';
+import './index.css';
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: 1,
+      refetchOnWindowFocus: false,
+      staleTime: 10000,
+    },
+  },
+});
+
+async function prepare() {
+  if (ENV.USE_MOCK || ENV.MOCK_FALLBACK) {
+    const { startMock } = await import('./services/mock/interceptor');
+    startMock();
+  }
+}
+
+prepare().then(() => {
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <App />
+      </QueryClientProvider>
+    </ErrorBoundary>
+    </StrictMode>,
+  );
+});

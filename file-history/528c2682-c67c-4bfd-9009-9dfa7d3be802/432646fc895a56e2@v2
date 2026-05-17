@@ -1,0 +1,88 @@
+# Phase 3: Refactor Files Exceeding 200 Lines
+
+## Context Links
+- Audit report: `plans/reports/standards-260424-2055-code-standards-naming-audit.md`
+- Related: Phase 4 (renames) should be done first for files that need both rename and refactor
+
+## Overview
+- **Priority:** P1
+- **Current status:** Pending
+- **Brief description:** Split 8 oversized files into smaller, focused components/modules
+
+## Key Insights
+- 200 lines is the max for optimal context management
+- Use composition over inheritance for complex widgets
+- Extract utility functions into separate modules
+- Create dedicated service classes for business logic
+
+## Files to Refactor (by size)
+
+| File | Lines | Sub-components to Extract |
+|------|-------|---------------------------|
+| `EventNew.tsx` | 828 | StepTemplate, StepInfo, StepDesign, StepReview |
+| `SettingsTabContent.tsx` | 801 | PreviewPanel, CoverPicker, LiveshowSettings, MobileMock |
+| `LiveSlideshow.tsx` | 597 | BentoLayout, PolaroidLayout, controls |
+| `EventPublic.tsx` | 519 | AnonMessageModal, BackgroundRotator, join/post-join logic |
+| `Payment.tsx` | 467 | PlanCard, PaymentSummary, QRPaymentStep |
+| `Dashboard.tsx` | 355 | QRCard, LiveEventCard, EmptyState |
+| `EventModeration.tsx` | 327 | ModerationCard, BulkActionBar |
+| `EventSetup.tsx` | 276 | OccasionRow, AddOccasionForm |
+
+## Implementation Steps
+
+### Priority Order
+1. **EventNew.tsx** (828 lines) — Highest impact, most complex
+2. **SettingsTabContent.tsx** (801 lines) — Complex settings panel
+3. **LiveSlideshow.tsx** (597 lines) — Liveshow layout components
+4. **EventPublic.tsx** (519 lines) — Guest page, needs careful refactor
+5. **Payment.tsx** (467 lines) — Payment flow components
+6. **Dashboard.tsx** (355 lines) — Dashboard card components
+7. **EventModeration.tsx** (327 lines) — Moderation UI components
+8. **EventSetup.tsx** (276 lines) — Setup form components
+
+### General Pattern
+```typescript
+// Before: Large component with mixed logic
+const EventNew = () => {
+  const [step, setStep] = useState(1);
+  const [formData, setFormData] = useState({});
+  // ... 800+ lines
+};
+
+// After: Page imports from sub-components
+import { StepTemplate } from './steps/StepTemplate';
+import { StepInfo } from './steps/StepInfo';
+import { StepDesign } from './steps/StepDesign';
+import { StepReview } from './steps/StepReview';
+
+const EventNewPage = () => {
+  const [step, setStep] = useState(1);
+  const [formData, setFormData] = useState({});
+  return <StepTemplate step={step} formData={formData} onStepChange={setStep} />;
+};
+```
+
+## Todo List
+- [ ] Refactor EventNew.tsx (StepTemplate, StepInfo, StepDesign, StepReview)
+- [ ] Refactor SettingsTabContent.tsx (PreviewPanel, CoverPicker, LiveshowSettings, MobileMock)
+- [ ] Refactor LiveSlideshow.tsx (BentoLayout, PolaroidLayout)
+- [ ] Refactor EventPublic.tsx (AnonMessageModal, BackgroundRotator)
+- [ ] Refactor Payment.tsx (PlanCard, PaymentSummary, QRPaymentStep)
+- [ ] Refactor Dashboard.tsx (QRCard, LiveEventCard)
+- [ ] Refactor EventModeration.tsx (ModerationCard, BulkActionBar)
+- [ ] Refactor EventSetup.tsx (OccasionRow, AddOccasionForm)
+- [ ] Run build to verify
+
+## Success Criteria
+- All files below 200 lines
+- Each extracted component has clear responsibility
+- No breaking changes to functionality
+- Build passes with 0 errors
+
+## Risk Assessment
+- **Medium** — refactoring large files can introduce regressions
+- **Mitigation:** Test thoroughly after each file, commit after each successful refactor
+
+## Next Steps
+- Phase 4: Page renames (can interleave with this phase)
+- Phase 5: Hardcoded URLs (after all refactors done)

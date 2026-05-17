@@ -1,0 +1,22 @@
+# Session Index
+
+Mỗi dòng = 1 ngày. Đọc file ngày tương ứng để xem chi tiết.
+
+| Ngày | Sessions | Key Work |
+|------|---------|---------|
+| 2026-04-24 | 3 | Full codebase audit; implement designs từ zip (OverviewTab, framer-motion fix); fix 9/14 architecture violations |
+| 2026-04-27 | 3 | Fix 17 design system brand violations; code standards implementation (5 phases, page renames, URL config); import path fixes + dev server recovery |
+| 2026-04-28 | 1 | Update memory + knowledge-base từ các session trước |
+| 2026-04-29 | 1 | Create Event page UI refactor — bỏ bordered boxes, MobilePreview empty state, instant mode switch |
+| 2026-04-30 | 1 | Guest participation flow redesign (default album, closed event logic); update 7 docs |
+| 2026-05-02 | 3 | Guest join flow cleanup + closed event logic; Phase 4 (lazy loading, WCAG AA, micro-interactions, confetti); Event detail simplify (3 tabs) + ZIP download |
+| 2026-05-03 | 1 | Guest join screen full-bleed redesign; MobilePreview sync; Cover Image Picker 2-tab component (Luma-style modal) |
+| 2026-05-04 | 1 | Simplify review (parallel uploads, dead code); TypeScript fixes (EventType, MediaItem.bgStyle); dev server |
+| 2026-05-07 | 1 | Title font family feature — Host chọn font, chỉ áp dụng GuestJoinScreen; TitleFontDropdown component |
+| 2026-05-09 | 1 | Project familiarization — đọc docs, xác nhận tech stack thực tế (React 19, Router v7, Tailwind v4) |
+| 2026-05-10 | 8 | Settings "Hiển thị" tab + Join CTA customization (20 patterns); mock PATCH deep-merge fix; Vietnamese patterns refresh + brighten |
+| 2026-05-11 | 5 | Discover MCP tools (32 tools/4 servers); index codebase (3465 nodes); fix codex_apps timeout; migrate memory → daily files; tạo skill minimax-plan-reviewer (scan repo, save minimax-review.md) |
+| 2026-05-12 | 8 | Project familiarization; brainstorm media architecture toàn hệ thống; thiết kế CoverAsset model (6 variants, dedicated API, 3-layer deletion protection); phân tích join button patterns (pure CSS → BE lưu JSON) vs text bg presets (migrate Unsplash → R2) |
+| 2026-05-13 | 7 | Upload UX redesign + Image Processing Pipeline; Overview Tab Live Previews: phone mockup cycling (ảnh thật), TV frame LiveSlideshow, fix occasion tabs bug (emoji hardcode), isPreview guard cho 2 effects, DRY toMediaItem, Settings real photos |
+| 2026-05-14 | 3 | Lightbox refactor (natural sizing, pill caption, name bar); clone BE repo (Spring Boot 3); khảo sát BE + cập nhật 6 docs FE+BE |
+| 2026-05-15 | 5 | FE resilience/UX 4-phase plan; Codex CLI token cleanup (16 hooks removed, AGENTS.md minimal); Codex re-setup (config, rules.json, .codexignore, package.json scripts) |

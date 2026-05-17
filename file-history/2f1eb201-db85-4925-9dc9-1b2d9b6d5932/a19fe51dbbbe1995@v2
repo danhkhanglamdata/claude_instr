@@ -1,0 +1,838 @@
+# Database Schema
+
+**Last updated:** 2026-05-16
+**Database:** PostgreSQL 15+
+**Migration:** Flyway forward-only (`backend/src/main/resources/db/migration/V*.sql`)
+**JPA:** `spring.jpa.hibernate.ddl-auto=validate` (Flyway authoritative)
+
+**Related:**
+- `project_in4/BACKEND_SPEC.md` §5 — overview
+- `docs/backend-api-spec.md` — API responses derive from these tables
+- `docs/payment-sepay-vietqr-spec.md` — payment/coupon details
+
+---
+
+## 1. CONVENTIONS
+
+- **Table names:** `snake_case` plural — `users`, `events`, `event_subscriptions`
+- **Column names:** `snake_case`
+- **Primary key:** `id UUID PRIMARY KEY DEFAULT gen_random_uuid()`
+- **Foreign keys:** `{table_singular}_id` — `host_id`, `event_id`
+- **Timestamps:** `TIMESTAMPTZ NOT NULL DEFAULT NOW()` cho `created_at`, `updated_at`
+- **JSONB:** dùng cho config nested (settings)
+- **Soft delete:** column `deleted_at TIMESTAMPTZ` (nullable). Repository default filter `WHERE deleted_at IS NULL`.
+- **Indexes:** named `idx_{table}_{columns}` hoặc `ux_{table}_{columns}` (unique)
+
+---
+
+## 2. ERD
+
+```
+users ──┬──< events ──< occasions ──< media
+        │      │         ▲           ├──< comments ◀── parent_comment_id (self)
+        │      │         └── (qua occasion_id)        ├──< guest_responses
+        │      ├──< event_members                      └──< upload_sessions
+        │      ├──< event_form_fields
+        │      ├──< archive_purchases ─> payments
+        │      └──< export_jobs
+        │
+        ├──< refresh_tokens
+        ├──< password_reset_tokens
+        ├──< payments ──> plans
+        │       │     └──< payment_adjustments
+        │       │     └──< refund_requests
+        │       └──> coupons ──< coupon_redemptions
+        │
+        ├──< event_subscriptions ──> plans
+        │             ▲
+        │             └── (qua event_id)
+        │
+        └──< organization_members ──> organizations ──< events
+                                                    └──< payments
+
+admin_users (standalone, separate auth)
+audit_events (append-only, references actor_id + target_id polymorphic)
+```
+
+---
+
+## 3. USERS & AUTH
+
+### 3.1 `users`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | `gen_random_uuid()` |
+| `email` | VARCHAR(255) UNIQUE NOT NULL | login identifier |
+| `password_hash` | VARCHAR(255) | NULL nếu OAuth-only |
+| `full_name` | VARCHAR(255) NOT NULL | display name |
+| `avatar_url` | TEXT | optional |
+| `auth_provider` | VARCHAR(20) NOT NULL DEFAULT 'email' | `email` \| `google` |
+| `google_sub` | VARCHAR(255) UNIQUE | Google OIDC `sub` claim — link account |
+| `email_verified_at` | TIMESTAMPTZ | NULL = chưa verify |
+| `is_active` | BOOLEAN NOT NULL DEFAULT TRUE | soft disable |
+| `preferred_locale` | VARCHAR(5) NOT NULL DEFAULT 'vi' | `vi` \| `en` — dùng cho i18n email + error message |
+| `created_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+| `updated_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+
+> **Không có cột `plan`** — plan là per-event. API derive "highest active plan" cho FE.
+
+### 3.2 `refresh_tokens`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `user_id` | UUID FK NOT NULL → users(id) ON DELETE CASCADE | |
+| `token_hash` | VARCHAR(255) UNIQUE NOT NULL | BCrypt hash của token (không lưu plain) |
+| `expires_at` | TIMESTAMPTZ NOT NULL | 30 ngày |
+| `created_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+
+### 3.3 `password_reset_tokens`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `user_id` | UUID FK NOT NULL → users(id) ON DELETE CASCADE | |
+| `code_hash` | VARCHAR(255) NOT NULL | BCrypt hash của OTP 6 chữ số |
+| `expires_at` | TIMESTAMPTZ NOT NULL | 5 phút |
+| `used_at` | TIMESTAMPTZ | consume marker — dùng 1 lần |
+| `created_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+
+---
+
+## 4. EVENTS & OCCASIONS
+
+### 4.1 `events`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `host_id` | UUID FK NOT NULL → users(id) | event owner (cá nhân) |
+| `organization_id` | UUID FK → organizations(id) | NULL = personal event; NOT NULL = org-scoped (xem §13) |
+| `title` | VARCHAR(255) NOT NULL | |
+| `subtitle` | VARCHAR(500) | optional |
+| `slug` | VARCHAR(255) UNIQUE NOT NULL | URL-safe, Vietnamese-slugified + random suffix |
+| `short_code` | VARCHAR(20) UNIQUE NOT NULL | QR target — 8 chars base32 |
+| `event_type` | VARCHAR(50) NOT NULL DEFAULT 'other' | enum: `default \| wedding \| birthday \| party \| conference \| corporate \| travel \| yearbook \| other \| custom` |
+| `cover_image_url` | TEXT | |
+| `status` | VARCHAR(20) NOT NULL DEFAULT 'active' | `active \| closed` |
+| `starts_at` | TIMESTAMPTZ | nullable |
+| `location` | VARCHAR(500) | |
+| `is_public` | BOOLEAN NOT NULL DEFAULT TRUE | |
+| `access_password` | VARCHAR(255) | BCrypt hash nếu private |
+| `qr_scan_count` | INTEGER NOT NULL DEFAULT 0 | |
+| `settings` | JSONB NOT NULL DEFAULT '{}'::jsonb | xem §4.3 |
+| `deleted_at` | TIMESTAMPTZ | soft delete |
+| `created_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+| `updated_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+
+### 4.2 `occasions`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `event_id` | UUID FK NOT NULL → events(id) ON DELETE CASCADE | |
+| `name` | VARCHAR(255) NOT NULL | |
+| `is_default` | BOOLEAN NOT NULL DEFAULT FALSE | |
+| `sort_order` | INTEGER NOT NULL DEFAULT 0 | |
+| `created_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+| `updated_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+
+**Constraints:**
+```sql
+CREATE UNIQUE INDEX ux_occasions_one_default
+    ON occasions(event_id) WHERE is_default = TRUE;
+```
+Mỗi event có đúng 1 occasion mặc định. Backend auto-create khi tạo event.
+
+### 4.3 `events.settings` JSONB shape
+
+```json
+{
+  "moderation_enabled": false,
+  "is_auto_thank_you_enabled": true,
+  "thank_you_message": null,
+  "show_qr_on_liveshow": true,
+  "hide_side_images_on_liveshow": false,
+  "is_ticker_enabled": false,
+  "ticker_texts": [],
+  "liveshow_style": "bento",
+  "album_backgrounds": [],
+  "title_font_family": null,
+  "join_button_text": null,
+  "collect_guest_name": true,
+  "allow_anonymous": false
+}
+```
+
+PATCH endpoint deep-merge — chỉ ghi đè field gửi lên, không xóa field khác.
+
+---
+
+## 5. MEDIA
+
+### 5.1 `media`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `event_id` | UUID FK NOT NULL → events(id) | denormalized cho query nhanh |
+| `occasion_id` | UUID FK NOT NULL → occasions(id) | |
+| `type` | VARCHAR(20) NOT NULL | `image \| video \| text` |
+| `r2_key` | TEXT | display-quality (optimized) — NULL nếu `type=text` |
+| `thumbnail_r2_key` | TEXT | NULL nếu `type=text`; async-generated |
+| `original_r2_key` | TEXT | original-quality (chưa optimize) — NULL nếu chưa có archive add-on hoặc text post |
+| `original_size_bytes` | BIGINT | size của original (≥ `file_size_bytes`); NULL nếu chưa archive |
+| `original_archived_at` | TIMESTAMPTZ | timestamp upload original layer — NULL nếu chưa archive |
+| `mime_type` | VARCHAR(100) | NULL với text |
+| `file_size_bytes` | BIGINT | NULL với text |
+| `width` | INTEGER | |
+| `height` | INTEGER | |
+| `duration_seconds` | NUMERIC(10,2) | cho video |
+| `display_name` | VARCHAR(255) | tên người gửi |
+| `content` | TEXT | caption hoặc text post content |
+| `bg_style` | VARCHAR(50) | text post background key |
+| `moderation_status` | VARCHAR(20) NOT NULL DEFAULT 'approved' | `pending \| approved \| rejected` |
+| `guest_session_id` | VARCHAR(100) | X-Session-ID khi guest upload |
+| `uploader_user_id` | UUID FK → users(id) | NULL nếu guest |
+| `client_upload_id` | VARCHAR(100) | idempotency cho confirm |
+| `upload_status` | VARCHAR(20) NOT NULL DEFAULT 'pending' | `pending \| active \| deleted` |
+| `uploaded_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+| `deleted_at` | TIMESTAMPTZ | soft delete |
+
+### 5.2 Derived API fields
+
+API trả các field này — KHÔNG lưu trong DB:
+
+| Field | Computation |
+|---|---|
+| `r2_url` | `${R2_PUBLIC_BASE_URL}/${r2_key}` |
+| `thumbnail_url` | `${R2_PUBLIC_BASE_URL}/${thumbnail_r2_key}` (NULL nếu chưa generate) |
+
+### 5.3 Constraints
+
+```sql
+-- Idempotency: 1 client_upload_id chỉ tạo 1 row trong cùng event
+CREATE UNIQUE INDEX ux_media_client_upload_idem
+    ON media(event_id, client_upload_id)
+    WHERE client_upload_id IS NOT NULL;
+```
+
+---
+
+## 6. PLANS & SUBSCRIPTIONS
+
+### 6.1 `plans`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `slug` | VARCHAR(50) UNIQUE NOT NULL | `trial \| memory \| special_day \| moment` |
+| `name_vn` | VARCHAR(100) NOT NULL | hiển thị: Dùng Thử / Kỷ Niệm / Ngày Đáng Nhớ / Trọn Khoảnh Khắc |
+| `price_vnd` | INTEGER NOT NULL | 0 / 199000 / 349000 / 699000 |
+| `max_photos` | INTEGER NOT NULL | 50 / 500 / 2000 / 5000 |
+| `max_videos` | INTEGER NOT NULL | 0 / 5 / 20 / 60 |
+| `max_occasions` | INTEGER NOT NULL | 1 / 1 / 999 / 999 (999 = thực tế unlimited) |
+| `retention_months` | INTEGER | NULL = lifetime; trial=1 |
+| `allow_liveshow` | BOOLEAN NOT NULL DEFAULT FALSE | |
+| `allow_moderation` | BOOLEAN NOT NULL DEFAULT FALSE | |
+| `allow_export` | BOOLEAN NOT NULL DEFAULT FALSE | |
+| `allow_branding_removal` | BOOLEAN NOT NULL DEFAULT FALSE | |
+| `allow_co_host` | BOOLEAN NOT NULL DEFAULT FALSE | |
+| `allow_custom_fields` | BOOLEAN NOT NULL DEFAULT FALSE | event form-fields per event (§14.3) |
+| `archive_addon_price_vnd` | INTEGER | NULL = không bán archive add-on cho plan này (§13.5) |
+| `sort_order` | INTEGER NOT NULL DEFAULT 0 | display order |
+| `is_active` | BOOLEAN NOT NULL DEFAULT TRUE | disable plan khi cần |
+| `created_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+| `updated_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+
+### 6.2 `event_subscriptions`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `event_id` | UUID FK NOT NULL → events(id) ON DELETE CASCADE | |
+| `plan_id` | UUID FK NOT NULL → plans(id) | |
+| `payment_id` | UUID FK → payments(id) | NULL cho gift/manual override |
+| `status` | VARCHAR(20) NOT NULL DEFAULT 'pending' | `pending \| active \| expired \| cancelled` |
+| `activated_at` | TIMESTAMPTZ | NULL khi pending |
+| `expires_at` | TIMESTAMPTZ | NULL = lifetime |
+| `created_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+| `updated_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+
+**Constraints:**
+```sql
+-- Mỗi event có 0..1 active subscription
+CREATE UNIQUE INDEX ux_event_subscription_one_active
+    ON event_subscriptions(event_id) WHERE status = 'active';
+```
+
+> **Trial = không có row.** Event không có `active` subscription → BE coi là `trial` plan.
+
+---
+
+## 7. PAYMENTS & COUPONS
+
+### 7.1 `payments`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `user_id` | UUID FK NOT NULL → users(id) | host trả tiền |
+| `organization_id` | UUID FK → organizations(id) | NULL = personal payment; NOT NULL = org-scoped (§13) |
+| `event_id` | UUID FK NOT NULL → events(id) | event sẽ được nâng cấp |
+| `plan_id` | UUID FK → plans(id) | NULL nếu là archive add-on purchase (xem `purchase_type`) |
+| `purchase_type` | VARCHAR(20) NOT NULL DEFAULT 'plan' | `plan` \| `archive_addon` |
+| `amount_vnd` | INTEGER NOT NULL | giá gốc tại thời điểm tạo |
+| `discount_amount_vnd` | INTEGER NOT NULL DEFAULT 0 | tổng discount (coupon + prorate credit) |
+| `final_amount_vnd` | INTEGER NOT NULL | = amount - discount |
+| `coupon_id` | UUID FK → coupons(id) | nullable |
+| `status` | VARCHAR(20) NOT NULL DEFAULT 'pending' | `pending \| paid \| failed \| expired \| cancelled \| refund_pending \| refunded \| refund_rejected` |
+| `sepay_order_id` | VARCHAR(100) UNIQUE NOT NULL | mã đơn, xuất hiện trong "transfer description" |
+| `sepay_qr_url` | TEXT | URL ảnh QR (qr.sepay.vn) |
+| `sepay_transaction_id` | VARCHAR(100) | bank reference code khi webhook về |
+| `paid_at` | TIMESTAMPTZ | |
+| `expires_at` | TIMESTAMPTZ NOT NULL | pending hết hạn sau 30 phút |
+| `created_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+| `updated_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+
+**Constraints:**
+```sql
+-- Idempotency cho webhook: 1 sepay_transaction_id chỉ ứng với 1 payment
+CREATE UNIQUE INDEX ux_payments_sepay_txn
+    ON payments(sepay_transaction_id) WHERE sepay_transaction_id IS NOT NULL;
+```
+
+### 7.2 `coupons`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `code` | VARCHAR(50) UNIQUE NOT NULL | uppercase, no spaces |
+| `discount_type` | VARCHAR(20) NOT NULL | `percent \| fixed` |
+| `discount_value` | INTEGER NOT NULL | `10` (%) hoặc `50000` (VND) |
+| `min_order_vnd` | INTEGER NOT NULL DEFAULT 0 | |
+| `applicable_plan_id` | UUID FK → plans(id) | NULL = áp dụng mọi plan |
+| `max_uses` | INTEGER | NULL = không giới hạn |
+| `used_count` | INTEGER NOT NULL DEFAULT 0 | |
+| `expires_at` | TIMESTAMPTZ | NULL = không hết hạn |
+| `is_active` | BOOLEAN NOT NULL DEFAULT TRUE | |
+| `created_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+
+### 7.3 `coupon_redemptions`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `coupon_id` | UUID FK NOT NULL → coupons(id) | |
+| `user_id` | UUID FK NOT NULL → users(id) | |
+| `payment_id` | UUID FK NOT NULL → payments(id) | |
+| `redeemed_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+
+**Constraints:**
+```sql
+-- 1 user không dùng cùng 1 coupon 2 lần
+ALTER TABLE coupon_redemptions
+    ADD CONSTRAINT ux_coupon_redemption_user UNIQUE (coupon_id, user_id);
+```
+
+> Row chỉ được tạo **khi payment đã paid**, không phải khi user submit coupon. Tránh trừ quota cho payment không thành công.
+
+---
+
+## 8. INDEXES
+
+```sql
+-- Events
+CREATE INDEX idx_events_host_id        ON events(host_id) WHERE deleted_at IS NULL;
+CREATE INDEX idx_events_short_code     ON events(short_code) WHERE deleted_at IS NULL;
+CREATE INDEX idx_events_status         ON events(status) WHERE deleted_at IS NULL;
+
+-- Occasions
+CREATE INDEX idx_occasions_event_id    ON occasions(event_id);
+
+-- Media — query chính: list theo occasion + status, sort uploaded_at DESC
+CREATE INDEX idx_media_occasion        ON media(occasion_id, moderation_status, uploaded_at DESC)
+                                       WHERE deleted_at IS NULL AND upload_status = 'active';
+CREATE INDEX idx_media_event           ON media(event_id, moderation_status, uploaded_at DESC)
+                                       WHERE deleted_at IS NULL AND upload_status = 'active';
+CREATE INDEX idx_media_pending_upload  ON media(upload_status, uploaded_at)
+                                       WHERE upload_status = 'pending';
+-- ^ scheduler cleanup orphan pending uploads sau 24h
+
+-- Refresh / reset
+CREATE INDEX idx_refresh_tokens_user   ON refresh_tokens(user_id);
+CREATE INDEX idx_password_reset_user   ON password_reset_tokens(user_id);
+
+-- Payments
+CREATE INDEX idx_payments_user         ON payments(user_id);
+CREATE INDEX idx_payments_event        ON payments(event_id);
+CREATE INDEX idx_payments_pending_exp  ON payments(status, expires_at)
+                                       WHERE status = 'pending';
+-- ^ scheduler expire pending payment
+
+-- Subscriptions
+CREATE INDEX idx_event_subs_event      ON event_subscriptions(event_id);
+CREATE INDEX idx_event_subs_active_exp ON event_subscriptions(status, expires_at)
+                                       WHERE status = 'active' AND expires_at IS NOT NULL;
+-- ^ scheduler expire subscription
+
+-- Coupons
+CREATE INDEX idx_coupons_active_exp    ON coupons(is_active, expires_at);
+CREATE INDEX idx_coupon_redemptions    ON coupon_redemptions(coupon_id);
+```
+
+---
+
+## 9. SEED DATA
+
+### 9.1 `V8__seed_plans.sql`
+
+```sql
+INSERT INTO plans (slug, name_vn, price_vnd, max_photos, max_videos, max_occasions, retention_months,
+                   allow_liveshow, allow_moderation, allow_export, allow_branding_removal, allow_co_host,
+                   allow_custom_fields, archive_addon_price_vnd,
+                   sort_order, is_active)
+VALUES
+  ('trial',       'Dùng Thử',         0,      50,   0,   1,   1,    FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, NULL,   1, TRUE),
+  ('memory',      'Kỷ Niệm',          199000, 500,  5,   1,   NULL, FALSE, FALSE, TRUE,  FALSE, FALSE, FALSE, NULL,   2, TRUE),
+  ('special_day', 'Ngày Đáng Nhớ',    349000, 2000, 20,  999, NULL, TRUE,  TRUE,  TRUE,  TRUE,  FALSE, TRUE,  NULL,   3, TRUE),
+  ('moment',      'Trọn Khoảnh Khắc', 699000, 5000, 60,  999, NULL, TRUE,  TRUE,  TRUE,  TRUE,  TRUE,  TRUE,  199000, 4, TRUE);
+```
+
+> Sửa giá / quota → migration MỚI (V9, V10…), không edit V8.
+
+### 9.2 Optional dev coupons (KHÔNG seed production)
+
+```sql
+-- V9__seed_dev_coupons.sql (chỉ chạy local profile)
+INSERT INTO coupons (code, discount_type, discount_value, applicable_plan_id, max_uses, is_active)
+VALUES
+  ('WELCOME10', 'percent', 10, NULL, 100, TRUE),
+  ('SAVE50K',   'fixed',   50000, NULL, NULL, TRUE);
+```
+
+---
+
+## 10. EXTENDED MODULES — OPS GROUP (Phase 5a)
+
+### 10.1 `admin_users`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `email` | VARCHAR(255) UNIQUE NOT NULL | login |
+| `password_hash` | VARCHAR(255) NOT NULL | BCrypt |
+| `full_name` | VARCHAR(255) NOT NULL | |
+| `role` | VARCHAR(20) NOT NULL | `super_admin \| admin \| support` |
+| `is_active` | BOOLEAN NOT NULL DEFAULT TRUE | |
+| `last_login_at` | TIMESTAMPTZ | |
+| `created_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+| `updated_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+
+> Auth JWT của admin có signing key **riêng** với user JWT. Claim include `admin_role`. TTL 1h (ngắn hơn user). KHÔNG dùng chung table `users`.
+
+### 10.2 `audit_events`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `actor_type` | VARCHAR(20) NOT NULL | `user \| admin \| system \| webhook` |
+| `actor_id` | UUID | NULL nếu `system` |
+| `target_type` | VARCHAR(50) NOT NULL | `event \| media \| payment \| coupon \| user \| refund_request \| organization \| ...` |
+| `target_id` | UUID NOT NULL | |
+| `action` | VARCHAR(100) NOT NULL | verb format, eg. `payment.activated`, `media.approved`, `admin.user.disabled` |
+| `metadata` | JSONB NOT NULL DEFAULT '{}'::jsonb | event-specific context (old/new values, request payload subset) |
+| `ip` | VARCHAR(45) | IPv4/IPv6 |
+| `user_agent` | TEXT | |
+| `created_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+
+> **Append-only.** KHÔNG UPDATE/DELETE. Khi volume cao → partition theo tháng (defer optimization). Logger gọi `@Async` để không block request.
+
+### 10.3 `refund_requests`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `payment_id` | UUID FK NOT NULL → payments(id) | |
+| `user_id` | UUID FK NOT NULL → users(id) | |
+| `reason` | TEXT NOT NULL | |
+| `status` | VARCHAR(20) NOT NULL DEFAULT 'pending' | `pending \| approved \| rejected \| refunded` |
+| `requested_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+| `handled_by_admin_id` | UUID FK → admin_users(id) | NULL khi pending |
+| `handled_at` | TIMESTAMPTZ | NULL khi pending |
+| `admin_notes` | TEXT | |
+| `bank_transfer_ref` | VARCHAR(100) | reference của bank transfer thủ công |
+
+**Constraints:**
+```sql
+-- 1 user chỉ tạo 1 refund request active trên payment cùng lúc
+CREATE UNIQUE INDEX ux_refund_one_active_per_payment
+    ON refund_requests(payment_id) WHERE status IN ('pending', 'approved');
+```
+
+> Multi-instance SSE (10.4) không thêm DB — dùng Redis Pub/Sub channels. Xem `backend-requirements.md` §10.1.4.
+
+---
+
+## 11. EXTENDED MODULES — REVENUE GROUP (Phase 5b)
+
+### 11.1 `archive_purchases`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `event_id` | UUID FK NOT NULL → events(id) ON DELETE CASCADE | |
+| `payment_id` | UUID FK NOT NULL → payments(id) | `purchase_type='archive_addon'` |
+| `price_vnd` | INTEGER NOT NULL | snapshot tại thời điểm mua |
+| `purchased_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+| `expires_at` | TIMESTAMPTZ NOT NULL | purchased_at + 12 months |
+
+**Constraints:**
+```sql
+-- Mỗi event có 0..1 active archive purchase tại 1 thời điểm
+CREATE UNIQUE INDEX ux_archive_one_active
+    ON archive_purchases(event_id) WHERE expires_at > NOW();
+```
+
+### 11.2 `payment_adjustments`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `payment_id` | UUID FK NOT NULL → payments(id) | |
+| `type` | VARCHAR(30) NOT NULL | `prorate_credit \| coupon_discount \| manual_credit \| campaign_discount` |
+| `amount_vnd` | INTEGER NOT NULL | NEGATIVE for discount/credit |
+| `description` | TEXT | human-readable |
+| `related_payment_id` | UUID FK → payments(id) | nếu prorate từ payment trước |
+| `created_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+
+> Insert vào table này SAU khi payment thành công. KHÔNG dùng cho preview — preview compute on-the-fly từ pricing engine.
+
+### 11.3 `export_jobs`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `event_id` | UUID FK NOT NULL → events(id) | |
+| `occasion_id` | UUID FK → occasions(id) | NULL = whole event |
+| `requested_by_user_id` | UUID FK NOT NULL → users(id) | |
+| `format` | VARCHAR(10) NOT NULL | `zip \| pdf` |
+| `filter` | JSONB NOT NULL DEFAULT '{}'::jsonb | `{ approved_only, date_range_start, date_range_end, media_types }` |
+| `status` | VARCHAR(20) NOT NULL DEFAULT 'queued' | `queued \| processing \| ready \| failed \| expired` |
+| `progress_pct` | INTEGER NOT NULL DEFAULT 0 | 0-100 |
+| `r2_artifact_key` | VARCHAR(500) | path lưu artifact, NULL khi chưa ready |
+| `download_url_expires_at` | TIMESTAMPTZ | NULL khi chưa ready; default `completed_at + 7 days` |
+| `error_message` | TEXT | NULL khi success |
+| `created_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+| `started_at` | TIMESTAMPTZ | worker pick up |
+| `completed_at` | TIMESTAMPTZ | success hoặc failed |
+
+**Constraints:**
+```sql
+CREATE INDEX idx_export_jobs_queued ON export_jobs(status, created_at) WHERE status = 'queued';
+CREATE INDEX idx_export_jobs_event ON export_jobs(event_id, created_at DESC);
+```
+
+---
+
+## 12. EXTENDED MODULES — PRODUCT GROUP (Phase 5c)
+
+### 12.1 `comments`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `event_id` | UUID FK NOT NULL → events(id) | |
+| `media_id` | UUID FK → media(id) | NULL = comment on event level |
+| `parent_comment_id` | UUID FK → comments(id) | NULL = top-level; chỉ cho phép 1 cấp reply |
+| `author_user_id` | UUID FK → users(id) | NULL nếu guest |
+| `author_session_id` | VARCHAR(100) | `X-Session-ID` nếu guest; NULL nếu user |
+| `display_name` | VARCHAR(100) NOT NULL | |
+| `content` | TEXT NOT NULL | |
+| `moderation_status` | VARCHAR(20) NOT NULL DEFAULT 'approved' | `pending \| approved \| rejected` |
+| `created_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+| `deleted_at` | TIMESTAMPTZ | soft delete |
+
+**Constraints:**
+```sql
+-- XOR author
+ALTER TABLE comments ADD CONSTRAINT chk_comments_author_xor
+    CHECK ((author_user_id IS NOT NULL) <> (author_session_id IS NOT NULL));
+
+-- 1 cấp threading: nếu parent_comment_id, parent phải là top-level
+-- enforce ở service layer (validate parent_comment.parent_comment_id IS NULL)
+```
+
+### 12.2 `event_members`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `event_id` | UUID FK NOT NULL → events(id) ON DELETE CASCADE | |
+| `user_id` | UUID FK → users(id) | NULL trước khi accept invite |
+| `email` | VARCHAR(255) NOT NULL | email invite được gửi |
+| `role` | VARCHAR(20) NOT NULL | `owner \| editor \| moderator \| viewer` |
+| `invite_token` | VARCHAR(100) UNIQUE | NULL sau khi accept |
+| `invite_token_expires_at` | TIMESTAMPTZ | NULL sau khi accept |
+| `invited_by_user_id` | UUID FK NOT NULL → users(id) | |
+| `invited_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+| `accepted_at` | TIMESTAMPTZ | NULL khi chưa accept |
+
+**Constraints:**
+```sql
+-- 1 user là member của 1 event chỉ 1 lần (sau khi accept)
+CREATE UNIQUE INDEX ux_event_members_user
+    ON event_members(event_id, user_id) WHERE user_id IS NOT NULL;
+```
+
+### 12.3 `event_form_fields`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `event_id` | UUID FK NOT NULL → events(id) ON DELETE CASCADE | |
+| `field_key` | VARCHAR(50) NOT NULL | snake_case identifier |
+| `label` | VARCHAR(255) NOT NULL | display label cho guest |
+| `type` | VARCHAR(20) NOT NULL | `text \| number \| select \| checkbox \| textarea` |
+| `required` | BOOLEAN NOT NULL DEFAULT FALSE | |
+| `options` | JSONB | array of options cho select/checkbox |
+| `sort_order` | INTEGER NOT NULL DEFAULT 0 | |
+| `created_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+| `updated_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+
+**Constraints:**
+```sql
+ALTER TABLE event_form_fields ADD CONSTRAINT ux_event_form_field_key UNIQUE (event_id, field_key);
+```
+
+### 12.4 `guest_responses`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `event_id` | UUID FK NOT NULL → events(id) | |
+| `media_id` | UUID FK → media(id) | NULL nếu response độc lập (chưa upload media) |
+| `session_id` | VARCHAR(100) NOT NULL | `X-Session-ID` |
+| `answers` | JSONB NOT NULL | `{ field_key: value, ... }` |
+| `submitted_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+
+### 12.5 `upload_sessions`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `client_upload_id` | VARCHAR(100) UNIQUE NOT NULL | FE-generated idempotency key |
+| `event_id` | UUID FK NOT NULL → events(id) | |
+| `occasion_id` | UUID FK NOT NULL → occasions(id) | |
+| `user_id` | UUID FK → users(id) | NULL nếu guest |
+| `session_id` | VARCHAR(100) | `X-Session-ID` nếu guest |
+| `filename` | VARCHAR(500) NOT NULL | |
+| `mime_type` | VARCHAR(100) NOT NULL | |
+| `total_size_bytes` | BIGINT NOT NULL | |
+| `chunk_size_bytes` | INTEGER NOT NULL | default 5MB |
+| `total_chunks` | INTEGER NOT NULL | |
+| `uploaded_chunks` | JSONB NOT NULL DEFAULT '[]'::jsonb | array of chunk numbers done, eg. `[1,2,3,5]` |
+| `r2_upload_id` | VARCHAR(200) NOT NULL | R2 multipart UploadId |
+| `r2_key` | VARCHAR(500) NOT NULL | dest path |
+| `status` | VARCHAR(20) NOT NULL DEFAULT 'active' | `active \| completed \| expired \| cancelled` |
+| `expires_at` | TIMESTAMPTZ NOT NULL | created_at + 24h |
+| `created_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+| `completed_at` | TIMESTAMPTZ | |
+
+**Constraints:**
+```sql
+CREATE INDEX idx_upload_sessions_expired
+    ON upload_sessions(status, expires_at) WHERE status = 'active';
+-- ^ cleanup scheduler abort R2 multipart + mark expired
+```
+
+---
+
+## 13. EXTENDED MODULES — ENTERPRISE GROUP (Phase 5d)
+
+### 13.1 `organizations`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `name` | VARCHAR(255) NOT NULL | |
+| `slug` | VARCHAR(100) UNIQUE NOT NULL | URL-safe, lowercase |
+| `billing_email` | VARCHAR(255) NOT NULL | |
+| `tax_id` | VARCHAR(50) | MST nếu cần xuất hóa đơn |
+| `created_by_user_id` | UUID FK NOT NULL → users(id) | initial owner |
+| `created_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+| `updated_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+| `deleted_at` | TIMESTAMPTZ | soft delete |
+
+### 13.2 `organization_members`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `organization_id` | UUID FK NOT NULL → organizations(id) ON DELETE CASCADE | |
+| `user_id` | UUID FK → users(id) | NULL trước khi accept invite |
+| `email` | VARCHAR(255) NOT NULL | invite recipient |
+| `role` | VARCHAR(20) NOT NULL | `owner \| admin \| member` |
+| `invite_token` | VARCHAR(100) UNIQUE | NULL sau khi accept |
+| `invite_token_expires_at` | TIMESTAMPTZ | |
+| `invited_by_user_id` | UUID FK → users(id) | |
+| `invited_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | |
+| `joined_at` | TIMESTAMPTZ | NULL khi chưa accept |
+
+**Constraints:**
+```sql
+CREATE UNIQUE INDEX ux_org_members_user
+    ON organization_members(organization_id, user_id) WHERE user_id IS NOT NULL;
+```
+
+> i18n (Phase 5d.2) không thêm DB tables — chỉ dùng `users.preferred_locale` (đã có ở §3.1) + Spring `MessageSource` bundle file. Xem `backend-requirements.md` §10.4.2.
+
+---
+
+## 14. EXTENDED INDEXES
+
+```sql
+-- Admin
+CREATE INDEX idx_admin_users_active ON admin_users(is_active);
+
+-- Audit
+CREATE INDEX idx_audit_actor   ON audit_events(actor_id, created_at DESC);
+CREATE INDEX idx_audit_target  ON audit_events(target_type, target_id, created_at DESC);
+CREATE INDEX idx_audit_action  ON audit_events(action, created_at DESC);
+
+-- Refund
+CREATE INDEX idx_refund_status ON refund_requests(status, requested_at DESC);
+CREATE INDEX idx_refund_user   ON refund_requests(user_id, requested_at DESC);
+
+-- Payment adjustments
+CREATE INDEX idx_payment_adj_payment ON payment_adjustments(payment_id);
+
+-- Export jobs
+CREATE INDEX idx_export_jobs_user ON export_jobs(requested_by_user_id, created_at DESC);
+CREATE INDEX idx_export_jobs_expired ON export_jobs(status, download_url_expires_at)
+    WHERE status = 'ready';
+
+-- Comments
+CREATE INDEX idx_comments_event ON comments(event_id, created_at DESC) WHERE deleted_at IS NULL;
+CREATE INDEX idx_comments_media ON comments(media_id, created_at DESC) WHERE media_id IS NOT NULL AND deleted_at IS NULL;
+CREATE INDEX idx_comments_parent ON comments(parent_comment_id) WHERE parent_comment_id IS NOT NULL;
+CREATE INDEX idx_comments_mod    ON comments(moderation_status, created_at DESC) WHERE moderation_status = 'pending';
+
+-- Event members
+CREATE INDEX idx_event_members_event ON event_members(event_id);
+CREATE INDEX idx_event_members_user  ON event_members(user_id) WHERE user_id IS NOT NULL;
+CREATE INDEX idx_event_members_token ON event_members(invite_token) WHERE invite_token IS NOT NULL;
+
+-- Form fields
+CREATE INDEX idx_form_fields_event ON event_form_fields(event_id, sort_order);
+
+-- Guest responses
+CREATE INDEX idx_guest_resp_event   ON guest_responses(event_id, submitted_at DESC);
+CREATE INDEX idx_guest_resp_session ON guest_responses(session_id);
+
+-- Upload sessions
+CREATE INDEX idx_upload_sessions_client_id ON upload_sessions(client_upload_id);
+
+-- Organizations
+CREATE INDEX idx_orgs_active ON organizations(deleted_at) WHERE deleted_at IS NULL;
+CREATE INDEX idx_org_members_org ON organization_members(organization_id);
+CREATE INDEX idx_org_members_user ON organization_members(user_id) WHERE user_id IS NOT NULL;
+CREATE INDEX idx_org_members_token ON organization_members(invite_token) WHERE invite_token IS NOT NULL;
+
+-- Events org-scoped
+CREATE INDEX idx_events_org ON events(organization_id) WHERE organization_id IS NOT NULL AND deleted_at IS NULL;
+
+-- Payments org-scoped
+CREATE INDEX idx_payments_org ON payments(organization_id) WHERE organization_id IS NOT NULL;
+```
+
+---
+
+## 15. MIGRATION FILE LAYOUT
+
+```
+backend/src/main/resources/db/migration/
+# Phase 3 — Foundation
+├── V1__create_users.sql                      (users, refresh_tokens, password_reset_tokens)
+├── V2__create_events_occasions.sql           (events, occasions)
+├── V3__create_media.sql
+├── V4__create_plans_subscriptions.sql        (plans, event_subscriptions)
+├── V5__create_payments.sql
+├── V6__create_coupons.sql                    (coupons, coupon_redemptions)
+├── V7__create_indexes.sql
+├── V8__seed_plans.sql
+├── V9__seed_dev_coupons.sql                  (optional, local only)
+# Phase 5a — Ops
+├── V10__create_admin_users.sql
+├── V11__create_audit_events.sql
+├── V12__create_refund_requests.sql
+├── V13__alter_payments_status_extend.sql    (extend status enum)
+# Phase 5b — Revenue
+├── V14__alter_media_archive_columns.sql     (original_r2_key, original_size_bytes, original_archived_at)
+├── V15__alter_plans_archive_addon_price.sql
+├── V16__alter_payments_add_purchase_type.sql (purchase_type, organization_id NULL)
+├── V17__create_archive_purchases.sql
+├── V18__create_payment_adjustments.sql
+├── V19__create_export_jobs.sql
+# Phase 5c — Product
+├── V20__create_comments.sql
+├── V21__create_event_members.sql
+├── V22__alter_plans_allow_custom_fields.sql
+├── V23__create_event_form_fields.sql
+├── V24__create_guest_responses.sql
+├── V25__create_upload_sessions.sql
+# Phase 5d — Enterprise
+├── V26__create_organizations.sql            (organizations, organization_members)
+├── V27__alter_events_organization_id.sql
+├── V28__alter_users_preferred_locale.sql
+└── V29__create_extended_indexes.sql
+```
+
+Forward-only. Sửa cột → tạo `V{N+1}__alter_xxx_add_yyy.sql` mới. Không bao giờ edit migration đã merge.
+
+---
+
+## 16. JPA ENTITY MAPPING NOTES
+
+| DB type | Java type | Notes |
+|---|---|---|
+| `UUID` | `java.util.UUID` | dùng `@UuidGenerator` (Hibernate 6) |
+| `TIMESTAMPTZ` | `OffsetDateTime` hoặc `Instant` | KHÔNG dùng `LocalDateTime` (mất timezone) |
+| `JSONB` | `Map<String, Object>` hoặc custom DTO + `@Type(JsonBinaryType.class)` | hibernate-types lib |
+| `VARCHAR(N)` | `String` với `@Column(length=N)` | |
+| `BOOLEAN` | `Boolean` (wrapper, không primitive) | tránh default false bị nhầm |
+| Enum string | String + `@Enumerated(EnumType.STRING)` hoặc custom converter | KHÔNG dùng `EnumType.ORDINAL` |
+
+---
+
+## 17. BACKWARD COMPATIBILITY NOTES (từ BE hiện tại)
+
+Code BE hiện tại có schema khác biệt — cần migration thay vì giữ:
+
+| Cũ (sẽ bỏ) | Mới |
+|---|---|
+| `users.username` | bỏ — `email` là login |
+| `users.fullname VARCHAR(20)` | `users.full_name VARCHAR(255)` |
+| `users.role_id` FK → roles | bỏ — chỉ 1 role |
+| `events.name` | `events.title` |
+| `events.event_date LocalDate` | `events.starts_at TIMESTAMPTZ` |
+| `events.address` | `events.location` |
+| `events.creator_id` | `events.host_id` |
+| `events.thanks_message, font, join_button_text, is_required_approval` | move vào `events.settings` JSONB |
+| `event_albums` | rename → `occasions` (cộng `is_default` constraint) |
+| `media_files` (polymorphic entityType, uploadToken cookie) | rebuild → `media` (với guest_session_id header) |
+| `package_plans` (rỗng) | rebuild → `plans` (4 rows seeded) |
+
+> Vì BE chưa có production data, ta drop & recreate qua Flyway baseline mới thay vì migrate column-by-column. **Quyết định:** xóa schema cũ + `V1` migration từ đầu khi rebuild.
+
+---
+
+## 18. NOTES & UNRESOLVED
+
+- **`media_count`, `storage_used_bytes` denormalized?** — Không denorm v1. Query đếm/sum khi cần (index `idx_media_event` hỗ trợ). Khi traffic tăng → cân nhắc denorm + trigger.
+- **Hard delete vs soft delete cho media** — v1 soft delete (`deleted_at`). R2 file cleanup qua scheduler `ExpiredFileCleanupService` sau 30 ngày.
+- **Audit retention** — `audit_events` giữ vô thời hạn ở v1. Khi volume cao → partition theo tháng + archive cold storage (defer).
+- **Multi-tenancy permission** — Phase 5d. Event/payment scope qua `organization_id` nullable, RLS qua application layer (`EventPermissionEvaluator` + `OrgPermissionEvaluator`). KHÔNG dùng PostgreSQL Row-Level Security policy ở v1.
+- **Comment moderation default** — `comments.moderation_status='approved'` default cho v1. Khi spam xảy ra → bật `event.settings.comment_moderation='pre_approve'` để switch thành `pending`.
+- **Export ZIP size** — Soft cap 5GB per artifact. Khi vượt → fail với `EXPORT_TOO_LARGE` (defer streaming pagination cho large events).

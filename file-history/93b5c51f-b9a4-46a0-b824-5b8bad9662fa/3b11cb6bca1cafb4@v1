@@ -1,0 +1,59 @@
+import React from 'react';
+import { Heart, PartyPopper, Mic, Cake, HelpCircle } from 'lucide-react';
+import { cn } from '../../../../../utils';
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+interface EventTypeOption {
+  id: string;
+  icon: React.ComponentType<{ className?: string }>;
+  label: string;
+  color: string;
+}
+
+interface EventTypeSelectorProps {
+  value: string;
+  onChange: (id: string) => void;
+}
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+const EVENT_TYPES: EventTypeOption[] = [
+  { id: 'wedding',    icon: Heart,       label: 'Wedding',    color: 'text-pink-500'   },
+  { id: 'party',     icon: PartyPopper, label: 'Party',      color: 'text-orange-500' },
+  { id: 'conference',icon: Mic,         label: 'Conference', color: 'text-purple-500' },
+  { id: 'birthday',  icon: Cake,        label: 'Birthday',   color: 'text-blue-500'   },
+  { id: 'other',     icon: HelpCircle,  label: 'Other',      color: 'text-stone-500'  },
+];
+
+// ---------------------------------------------------------------------------
+// Component
+// ---------------------------------------------------------------------------
+
+export const EventTypeSelector: React.FC<EventTypeSelectorProps> = ({ value, onChange }) => (
+  <div className="flex flex-wrap gap-2">
+    {EVENT_TYPES.map((type) => {
+      const isSelected = value === type.id;
+      return (
+        <button
+          key={type.id}
+          type="button"
+          onClick={() => onChange(type.id)}
+          className={cn(
+            'flex items-center gap-2 px-4 py-2 rounded-xl border-2 transition-all duration-150 font-bold text-xs',
+            isSelected
+              ? 'border-orange-500 bg-orange-50 text-orange-700'
+              : 'border-cream-200 bg-white text-warm-600 hover:border-orange-300 hover:text-warm-900',
+          )}
+        >
+          <type.icon className={cn('w-4 h-4', isSelected ? type.color : 'text-warm-400')} />
+          {type.label}
+        </button>
+      );
+    })}
+  </div>
+);

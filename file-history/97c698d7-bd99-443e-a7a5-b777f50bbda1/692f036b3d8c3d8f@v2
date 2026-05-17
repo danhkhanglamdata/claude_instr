@@ -1,0 +1,169 @@
+# CLAUDE.md
+
+Project-specific guidance for Memoraize. Generic rules (Privacy Block hook protocol, Python skills venv, modularization 200-LOC rule, behavioral guidelines detail) live in global `~/.claude/CLAUDE.md` and `~/.claude/rules/*`. Do NOT duplicate them here.
+
+---
+
+## Role & Workflows
+
+**Role:** Analyze user requirements, delegate tasks to appropriate sub-agents, ensure cohesive delivery of features that meet specifications and architectural standards.
+
+**Workflow references:**
+- Primary workflow: `~/.claude/rules/primary-workflow.md`
+- Development rules: `~/.claude/rules/development-rules.md`
+- Orchestration protocols: `~/.claude/rules/orchestration-protocol.md`
+- Documentation management: `~/.claude/rules/documentation-management.md`
+
+**IMPORTANT (CRITICAL — NON-NEGOTIABLE):**
+- Analyze the skills catalog and activate skills needed for the task
+- **DO NOT** modify skills in `~/.claude/skills` directly. **MUST** modify them in the current working directory (unless explicitly asked otherwise)
+- Strictly follow development rules in `~/.claude/rules/development-rules.md`
+- Before planning or implementing, read `./README.md` first for context
+- Sacrifice grammar for concision when writing reports
+- List unresolved questions at the end of reports (if any)
+
+---
+
+## 🧠 Memory & Knowledge Base — MANDATORY
+
+### Session start
+1. `./memory/sessions/INDEX.md` — index of all days
+2. `./memory/sessions/YYYY-MM-DD.md` — current day's file (create if missing)
+3. `./memory/sessions/YYYY-MM-DD-1.md` — previous day (if recent context needed)
+4. `./knowledge-base/errors-and-fixes.md` — never repeat known errors
+
+### Session end / after significant task
+1. Append entry to `./memory/sessions/YYYY-MM-DD.md` (template below)
+2. Update `./memory/sessions/INDEX.md` (one row for today)
+3. Append `./knowledge-base/errors-and-fixes.md` when a new error is encountered
+
+### Entry template
+
+```markdown
+## [HH:MM] Session name
+**Objective:** ...
+**Context:** ...
+### Key exchanges
+- Q: ... / A: ...
+### Technical decisions
+- [Decision]: [Reason]
+### Files changed
+- `path` — what changed
+### Final state
+- Done / Pending / Next steps
+```
+
+---
+
+## Project Context
+
+**Memoraize** — Event memory sharing platform for the Vietnamese market. Hosts create events and share QR codes; guests scan the QR and upload photos/videos — no app install, no registration required.
+
+**Three roles (v1 builds all):** Host · Guest · Admin (separate auth, RBAC).
+
+**Repo:** `joynap-project/src/` — Frontend only (React 19 + Vite). No backend in this repo.
+
+**Tech:** React 19 · Vite · Tailwind v4 · TanStack Query 5 · Zustand 5 · Axios · RHF+Zod · React Router 7 · Lucide · date-fns
+
+**Mock mode:** `VITE_MOCK_FALLBACK=true` — all API calls use mock data from `src/services/mock/`.
+
+**Responsive:** Host App = desktop-first. Guest App = mobile-first (most guests scan QR on a phone).
+
+---
+
+## Canonical Spec Documents — READ BEFORE ANY WORK
+
+| Topic | File |
+|---|---|
+| BE project overview | `./project_in4/BACKEND_SPEC.md` |
+| BE code standards (package structure, layer rules, naming, exceptions, security) | `./project_in4/BACKEND_SAAS_STANDARDS.md` |
+| BE module status + mismatches + extended modules detail | `./docs/backend-requirements.md` |
+| API contract (FE is source of truth) | `./docs/backend-api-spec.md` |
+| DB schema + migrations | `./docs/db-schema.md` |
+| Payment Sepay+VietQR flow | `./docs/payment-sepay-vietqr-spec.md` |
+| Architecture (FE + BE + infra) | `./docs/system-architecture.md` |
+| Roadmap (Phase 3-7) | `./docs/project-roadmap.md` |
+| FE code standards | `./project_in4/FRONTEND_SAAS_STANDARDS.md` |
+| Design system (MUST read before any FE code) | `./project_in4/BRAND_SYSTEM.md` |
+| Behavioral guidelines (Think/Simplicity/Surgical/Goal-driven) | `./docs/behavioral-guidelines.md` |
+
+---
+
+## Architecture Hard Rules
+
+**FE layer order (non-negotiable):**
+`Page → Hook → Service → HTTP Client` — no skipping. Components only render — all logic in hooks. Feature folders are self-contained — no cross-feature imports. Server state via React Query only (never `useState` for API data). All API calls go through `services/` — never call axios/fetch from a hook or component. Feature gating via `<FeatureSlot feature="...">` — never check `plan` directly. Every data UI handles 4 states: Loading · Error · Empty · Success. All URLs live in `endpoints.ts`.
+
+**BE layer order (non-negotiable):**
+`Controller → Service → Repository` — no skipping. DTOs for all requests/responses (never expose Entity). All business logic in the Service layer — Controller only routes. MapStruct for Entity ↔ DTO. All exceptions via `@ControllerAdvice` global handler. Detail: `BACKEND_SAAS_STANDARDS.md` §3.
+
+**FE ↔ BE alignment:**
+FE is the source of truth for API contracts. BE must conform. Naming follows FE terminology (e.g. `occasions`, not `event_albums`). Before changing any endpoint or data model, verify against `backend-api-spec.md` and `db-schema.md`.
+
+---
+
+## Design System — Hard Constraints (FE)
+
+Read `./project_in4/BRAND_SYSTEM.md` before writing any FE code. Violations are rejected.
+
+- **Colors:** Tailwind tokens only. Primary CTA `orange-500`; small text <18px `orange-700`; page bg `cream-50` (never `#FFFFFF`); card `cream-100`; border `cream-200`; button hover `orange-900`. Never hardcode hex.
+- **Typography:** body `Be Vietnam Pro`; heading accent `Playfair Display` italic (1-2 key words only). Type tokens from `tailwind.config.js`.
+- **Components:** button `rounded-pill` always; loading `<Skeleton />` shimmer (never full-page spinner); gating `<FeatureSlot>` always; input `h-input` (50px) + `rounded-card-sm`.
+- **App-specific:** Guest page is the most polished surface; Liveshow bg `#0F0F0F` + Playfair 48px+ + no interactive elements; Host sidebar `bg-cream-100`.
+- **Micro-copy:** warm, conversational Vietnamese — never machine-translated. Empty states must have illustration/emoji + CTA.
+- **Tokens:** `./project_in4/tailwind.config.js` (shadows, animations, radius, heights). Always reference before adding a custom value.
+
+**Pre-merge UI checklist:** BRAND_SYSTEM read ✓ · no hex ✓ · correct fonts ✓ · pill buttons ✓ · 4 states ✓ · 375px + 1280px responsive ✓ · `<FeatureSlot>` on gated content ✓ · Vietnamese copy not machine-translated ✓ · Guest page extra polished ✓.
+
+---
+
+## Key Decisions (locked 2026-05-16)
+
+- Plan model: per-event one-time, 4 tiers — `trial` (0đ) / `memory` (199k) / `special_day` (349k) / `moment` (699k)
+- URL prefix: `/api/...` (no `/v1/`)
+- Payment: Sepay + VietQR (never MoMo/VNPay)
+- Auth: Email + Google OAuth (user) + Admin auth separate (separate signing key)
+- Guest auth: `X-Session-ID` header (never cookie `UPLOAD_TOKEN`)
+- v1 scope is the complete scope: core + 13 extended modules (Admin/Audit/Refund/SSE-scale/Archive/Prorate/Export/Comment/Co-host/Custom-fields/Resumable/Org/i18n). Detail in `docs/backend-requirements.md` §10. Build sequencing Phase 5a-d.
+
+---
+
+## Documentation Management
+
+`./docs/` covers the full monorepo (FE + BE). `/docs update` runs from project root to scan both `src/` and `backend/`.
+
+**Standards references:**
+- FE standards: `./project_in4/FRONTEND_SAAS_STANDARDS.md`
+- BE standards: `./project_in4/BACKEND_SAAS_STANDARDS.md`
+- BE API & alignment: `./docs/backend-requirements.md`
+
+**Docs folder structure:**
+```
+./docs
+├── project-overview-pdr.md       ← product vision, roles, features (FE + BE)
+├── code-standards.md             ← FE + BE coding standards
+├── codebase-summary.md           ← summary of src/ + backend/
+├── system-architecture.md        ← full stack (React → Spring Boot → PG/Redis/R2)
+├── project-roadmap.md            ← FE + BE phases (Phase 3-7)
+├── design-guidelines.md          ← FE/UI only
+├── deployment-guide.md           ← deploy FE (Vercel) + BE (Docker/server)
+├── backend-api-spec.md           ← API contract (FE source of truth)
+├── backend-requirements.md       ← BE status, mismatches, extended modules detail
+├── db-schema.md                  ← PostgreSQL schema + migrations
+├── payment-sepay-vietqr-spec.md  ← Sepay+VietQR payment flow
+└── behavioral-guidelines.md      ← coding behavior (Think/Simplicity/Surgical/Goal)
+```
+
+**`/docs update` requirements:**
+- `codebase-summary.md` must have sections for both `src/` and `backend/`
+- `system-architecture.md` must describe the full stack
+- `code-standards.md` must cover both TypeScript/React patterns and Java/Spring Boot patterns
+- `project-roadmap.md` must track FE and BE milestones separately
+
+Generic doc rules → `~/.claude/rules/documentation-management.md`.
+
+---
+
+## Git
+
+Commits touching the `.claude/` directory: do NOT use `chore` or `docs` types (per user preference). Other conventional commit types stay normal (`feat/fix/refactor/test`).

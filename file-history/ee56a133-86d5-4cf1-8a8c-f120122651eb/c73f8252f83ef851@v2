@@ -1,0 +1,14 @@
+import { Media } from '../../../types';
+import { MediaItem } from '../components/LiveSlideshow';
+
+/** Maps API Media object → LiveSlideshow MediaItem */
+export function toMediaItem(m: Media): MediaItem {
+  return {
+    id: m.id,
+    type: m.type === 'image' ? 'image' : m.type === 'video' ? 'video' : 'text',
+    url: m.r2_url || undefined,
+    content: m.content ?? undefined,
+    author: m.display_name || 'Khách mời',
+    timestamp: new Date(m.uploaded_at),
+  };
+}

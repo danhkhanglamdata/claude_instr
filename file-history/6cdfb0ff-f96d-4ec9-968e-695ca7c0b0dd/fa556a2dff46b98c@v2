@@ -1,0 +1,269 @@
+# Debate: Discussion vs cover-image-picker-media-architecture.md
+
+**Ngày:** 2026-05-12  
+**File đối chiếu:** `docs/cover-image-picker-media-architecture.md`  
+**Chủ đề:** Thiết kế hệ thống xử lý ảnh cho cover-image-picker
+
+---
+
+## 1. Data model — Điểm bất đồng lớn nhất
+
+**Discussion đề xuất:** Tái dụng bảng `media_files` hiện có, phân biệt bằng `entity_type`:
+
+```
+Preset  → entity_type = 'CARD_BG', entity_id = NULL
+Upload  → entity_type = 'EVENT',   entity_id = event_id
+```
+
+**File đề xuất:** Tách ra model riêng hoàn toàn `CoverAsset`, không đụng đến `media_files`:
+
+```ts
+interface CoverAsset {
+  id: string;
+  source: 'preset' | 'user_upload';
+  owner_user_id?: string | null;
+  category?: string;
+  purpose: 'cover' | 'background' | 'both';
+  status: 'ready' | 'processing' | 'failed';
+  variants: {
+    thumb: string;
+    picker: string;
+    landingPortrait: string;
+    heroLandscape: string;
+    backgroundMobile: string;
+    backgroundDesktop: string;
+  };
+  width: number;
+  height: number;
+  mime_type: string;
+  file_size_bytes: number;
+  created_at: string;
+}
+```
+
+**File thắng điểm này.** Lý do:
+
+| | Reuse `media_files` | `CoverAsset` riêng |
+|--|--|--|
+| Lifecycle | Chung với guest media | Riêng, curated |
+| Variants | 1–2 generic | 6 đặt tên theo context UI |
+| Status | pending/confirmed | ready/processing/failed |
+| Preset logic | entity_type='CARD_BG' (hack enum) | source='preset' (semantic rõ ràng) |
+| Cleanup rules | Chung một quy tắc | Riêng theo ownership |
+| Separation of concerns | Trộn lẫn hai hệ thống | Tách biệt hoàn toàn |
+
+---
+
+## 2. Variants — File chi tiết hơn nhiều
+
+**Discussion đề xuất:** Generic — thumbnail / medium / large:
+
+```
+thumbnail: 400×400
+medium:    800px wide
+large:     1920px wide
+```
+
+**File đề xuất:** 6 variants đặt tên theo đúng context UI sử dụng:
+
+```
+thumbSquare        160×160   → picker grid thumbnail
+pickerPortrait     240×426   → preview trong picker modal
+landingPortrait    720×1280  → join screen mobile
+heroLandscape      1600×900  → header desktop
+backgroundMobile   1080×1920 → slideshow guest mobile
+backgroundDesktop  1920×1080 → slideshow guest desktop
+```
+
+**File thắng.** Discussion dùng "thumbnail/medium/large" quá chung chung — FE vẫn phải tự đoán cái nào dùng ở đâu. File đặt tên theo context thực tế, FE nhận về dùng thẳng không cần logic phụ.
+
+---
+
+## 3. API endpoints — File tách riêng, discussion reuse
+
+**Discussion đề xuất:** Reuse endpoint media hiện có, thêm param `context`:
+
+```
+POST /api/media/presign?context=EVENT_COVER
+POST /api/media/confirm
+```
+
+**File đề xuất:** Endpoint riêng biệt hoàn toàn:
+
+```
+GET  /api/cover-assets/presets?category=wedding
+POST /api/cover-assets/uploads/intents
+POST /api/cover-assets/uploads/confirm
+PATCH /api/events/:id/appearance
+```
+
+**File thắng.** Dedicated endpoint = rõ contract, dễ version độc lập, dễ test riêng, không bị ảnh hưởng khi media endpoint thay đổi.
+
+---
+
+## 4. Naming — "draft" vs "upload_token"
+
+**Discussion đề xuất:** Dùng `upload_token` (có sẵn trong schema `media_files`):
+
+```json
+{ "upload_token": "abc123" }
+```
+
+**File đề xuất:** Dùng `asset_draft_id`:
+
+```json
+{ "asset_draft_id": "draft_123" }
+```
+
+Cả hai làm cùng một việc (identifier cho presign flow chưa confirm). Nhưng:
+- `upload_token` nghe như security credential
+- `asset_draft_id` nghe đúng semantic — "bản nháp asset đang chờ confirm"
+
+**File thắng về naming**, dù về chức năng là tương đương.
+
+---
+
+## 5. Status naming
+
+**Discussion đề xuất:** `pending` / `confirmed` / `failed`
+
+**File đề xuất:** `ready` / `processing` / `failed`
+
+- `pending` → trạng thái chờ chung chung
+- `ready` → rõ ràng hơn với FE: "asset này đã xài được chưa?"
+- `processing` → rõ ràng hơn: "đang generate variants, chờ tí"
+
+**File thắng về UX clarity.**
+
+---
+
+## 6. Event lưu gì — Cả hai đồng ý
+
+Cả hai đều kết luận giống nhau:
+
+```
+❌ Không lưu raw URL:
+cover_image_url: "https://unsplash.com/..."
+album_backgrounds: ["url1", "url2"]
+
+✅ Chỉ lưu ID:
+cover_asset_id: "asset_123"
+background_asset_ids: ["asset_124", "asset_125"]
+```
+
+**Điểm đồng thuận hoàn toàn.**
+
+---
+
+## 7. Autosave appearance — File có, discussion thiếu
+
+**Discussion:** Chỉ đề cập save khi tạo event (`POST /api/events`).
+
+**File đề xuất thêm:** Endpoint riêng cho autosave từng thay đổi appearance:
+
+```
+PATCH /api/events/:id/appearance
+{
+  "cover_asset_id": "asset_cover_1",
+  "background_asset_ids": ["asset_bg_1", "asset_bg_2"]
+}
+```
+
+**File thắng.** Tách appearance update khỏi event update chính — đúng single responsibility, UX tốt hơn (không cần bấm Save toàn bộ form).
+
+---
+
+## 8. Preset exposure — Cách tiếp cận khác nhau
+
+**Discussion:** Preset nằm trong `media_files` với `entity_type = 'CARD_BG'`. FE query media với filter entity_type.
+
+**File:** BE expose API riêng cho preset:
+
+```
+GET /api/cover-assets/presets?category=wedding
+```
+
+FE không cần biết gì về `entity_type`. Contract sạch hơn.
+
+**File thắng.**
+
+---
+
+## 9. Bảo vệ khi xóa — Discussion có, file thiếu
+
+**Discussion đề xuất 3 lớp cụ thể:**
+
+**Lớp 1 — DB RESTRICT:**
+```sql
+ALTER TABLE events
+  ADD CONSTRAINT fk_cover_asset
+  FOREIGN KEY (cover_asset_id) REFERENCES cover_assets(id) ON DELETE RESTRICT;
+```
+PostgreSQL tự chặn hard delete nếu còn event nào reference. Không cần code xử lý thêm.
+
+**Lớp 2 — Soft delete:**
+```sql
+ALTER TABLE cover_assets ADD COLUMN deleted_at timestamp NULL;
+```
+- Admin "xóa" = soft delete (`UPDATE SET deleted_at = NOW()`)
+- Preset ẩn khỏi picker (FE filter `WHERE deleted_at IS NULL`)
+- Event cũ vẫn hoạt động bình thường
+- Hard delete chỉ cho phép khi `reference_count = 0` AND đã soft delete trước
+
+**Lớp 3 — FE fallback:**
+```tsx
+<img
+  src={asset.url}
+  onError={(e) => { e.currentTarget.src = FALLBACK_URL; }}
+/>
+```
+Browser vẫn hiển thị placeholder dù R2/CDN gặp sự cố.
+
+**File chỉ đề cập vague:** "có usage count/reference tracking để tránh xóa nhầm" — không nói implement cụ thể thế nào, không có DB constraint, không có soft delete pattern.
+
+**Discussion thắng điểm này.**
+
+---
+
+## 10. `purpose` field — Discussion không đồng ý
+
+**File thêm:** `purpose: 'cover' | 'background' | 'both'` vào `CoverAsset`.
+
+**Discussion phản đối:** Field này không cần thiết vì:
+- User tự quyết định ảnh nào dùng làm cover, ảnh nào làm background
+- Một ảnh wedding đẹp hoàn toàn có thể dùng cả hai
+- Junction table `event_backgrounds` đã handle "nhiều backgrounds" tốt hơn
+- Thêm field mà FE sẽ ignore khi user chọn ảnh cover làm background
+
+**Discussion thắng điểm này.**
+
+---
+
+## Bảng tổng kết
+
+| Tiêu chí | Discussion | File | Winner |
+|----------|-----------|------|--------|
+| Data model | Reuse `media_files` | `CoverAsset` riêng | **File** |
+| Variant strategy | Generic 3 loại | 6 variants theo UI context | **File** |
+| API design | Reuse endpoints | Dedicated endpoints | **File** |
+| Status naming | pending/confirmed | ready/processing | **File** |
+| Draft naming | upload_token | asset_draft_id | **File** |
+| Autosave appearance | Không đề cập | PATCH /appearance | **File** |
+| Preset exposure | entity_type filter | Dedicated API | **File** |
+| Deletion protection | 3 lớp cụ thể | Vague, chưa đủ | **Discussion** |
+| `purpose` field | Không đồng ý (thừa) | Có nhưng thừa | **Discussion** |
+| Event lưu ID không lưu URL | ✅ | ✅ | **Đồng thuận** |
+| Direct upload flow | ✅ | ✅ | **Đồng thuận** |
+| Preset shared, không đổi owner | ✅ | ✅ | **Đồng thuận** |
+
+---
+
+## Kết luận chốt
+
+**Adopt kiến trúc của file làm base** — model `CoverAsset` riêng, 6 variants theo context, dedicated API endpoints.
+
+**Bổ sung từ discussion:**
+- 3 lớp bảo vệ deletion (DB RESTRICT + soft delete + FE fallback)
+- Bỏ `purpose` field — không cần thiết, junction table đủ rồi
+
+Đây là thiết kế production-ready cho cover asset system.

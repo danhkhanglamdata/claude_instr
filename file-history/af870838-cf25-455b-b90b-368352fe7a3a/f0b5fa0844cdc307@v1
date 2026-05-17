@@ -1,0 +1,57 @@
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { mediaApi } from '../../services/api/media.api';
+import toast from 'react-hot-toast';
+
+export const useOccasionMedia = (occasionId: string) =>
+  useInfiniteQuery({
+    queryKey: ['media', 'occasion', occasionId],
+    queryFn: ({ pageParam = 1 }) => mediaApi.getByOccasion(occasionId, { page: pageParam as number, per_page: 20 }),
+    getNextPageParam: (last) => last.pagination.page < last.pagination.total_pages ? last.pagination.page + 1 : undefined,
+    enabled: !!occasionId,
+    initialPageParam: 1,
+  });
+
+export const useEventMedia = (eventId: string, filter?: { moderation_status?: 'pending' | 'approved' | 'rejected'; occasion_id?: string }) =>
+  useInfiniteQuery({
+    queryKey: ['media', 'event', eventId, filter],
+    queryFn: ({ pageParam = 1 }) => mediaApi.getByEvent(eventId, { page: pageParam as number, per_page: 20, ...filter }),
+    getNextPageParam: (last) => last.pagination.page < last.pagination.total_pages ? last.pagination.page + 1 : undefined,
+    enabled: !!eventId,
+    initialPageParam: 1,
+  });
+
+export const useDeleteMedia = (eventId: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (mediaId: string) => mediaApi.delete(mediaId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['media', 'event', eventId] });
+      toast.success('Đã xoá ảnh.');
+    },
+  });
+};
+
+export const useApproveMedia = (eventId: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (mediaId: string) => mediaApi.approve(mediaId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['media', 'event', eventId] });
+      toast.success('Đã duyệt ảnh.');
+    },
+    onError: () => toast.error('Ui, duyệt chưa được 😅'),
+  });
+};
+
+export const useRejectMedia = (eventId: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ mediaId, reason }: { mediaId: string; reason?: string }) =>
+      mediaApi.reject(mediaId, reason),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['media', 'event', eventId] });
+      toast.success('Đã từ chối ảnh.');
+    },
+    onError: () => toast.error('Ui, thao tác chưa được 😅'),
+  });
+};

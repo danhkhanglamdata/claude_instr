@@ -1,0 +1,113 @@
+import React from 'react';
+import { ChevronDown, Check } from 'lucide-react';
+import { cn } from '../../../../../utils';
+
+/** 10 font options — value is CSS font-family, label is display name */
+export const TITLE_FONT_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "'Be Vietnam Pro', sans-serif", label: 'default' },
+  { value: "'Playfair Display', serif", label: 'Playfair Display' },
+  { value: "'Times New Roman', Times, serif", label: 'Times New Roman' },
+  { value: "'Arial', sans-serif", label: 'Arial' },
+  { value: "'Georgia', serif", label: 'Georgia' },
+  { value: "'Courier New', monospace", label: 'Courier New' },
+  { value: "'Verdana', sans-serif", label: 'Verdana' },
+  { value: "'Comic Sans MS', cursive", label: 'Comic Sans MS' },
+  { value: "'Segoe UI', sans-serif", label: 'Segoe UI' },
+  { value: "'Helvetica Neue', sans-serif", label: 'Helvetica Neue' },
+];
+
+interface TitleFontDropdownProps {
+  value: string | undefined;
+  onChange: (fontFamily: string) => void;
+  onSave: (fields: Record<string, unknown>) => void;
+}
+
+export const TitleFontDropdown: React.FC<TitleFontDropdownProps> = ({
+  value,
+  onChange,
+  onSave,
+}) => {
+  const [open, setOpen] = React.useState(false);
+  const [pos, setPos] = React.useState({ top: 0, left: 0 });
+  const btnRef = React.useRef<HTMLButtonElement>(null);
+  const listRef = React.useRef<HTMLDivElement>(null);
+
+  const selectedOption = TITLE_FONT_OPTIONS.find(opt => opt.value === value) ?? TITLE_FONT_OPTIONS[0];
+
+  const handleOpen = () => {
+    if (btnRef.current) {
+      const r = btnRef.current.getBoundingClientRect();
+      setPos({ top: r.bottom + 4, left: r.left });
+    }
+    setOpen(v => !v);
+  };
+
+  React.useEffect(() => {
+    if (!open) return;
+    const handler = (e: MouseEvent) => {
+      const target = e.target as Node;
+      const insideBtn = btnRef.current?.contains(target);
+      const insideList = listRef.current?.contains(target);
+      if (!insideBtn && !insideList) setOpen(false);
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [open]);
+
+  const select = (opt: { value: string; label: string }) => {
+    onChange(opt.value);
+    onSave({ settings: { title_font_family: opt.value } });
+    setOpen(false);
+  };
+
+  return (
+    <div className="shrink-0">
+      <button
+        ref={btnRef}
+        type="button"
+        onClick={handleOpen}
+        className="flex items-center gap-1.5 h-9 px-3 bg-cream-100 hover:bg-cream-200 border border-cream-200 rounded-lg text-[12px] font-bold text-warm-700 transition-all"
+      >
+        <span
+          // "default" label renders in Be Vietnam Pro; named fonts render in their own style
+          style={selectedOption.label !== 'default' ? { fontFamily: selectedOption.value } : undefined}
+          className={selectedOption.label === 'default' ? 'font-sans' : ''}
+        >
+          {selectedOption.label}
+        </span>
+        <ChevronDown className={cn('w-3.5 h-3.5 text-warm-400 transition-transform', open && 'rotate-180')} />
+      </button>
+
+      {open && (
+        <div
+          ref={listRef}
+          style={{ position: 'fixed', top: pos.top, left: pos.left, zIndex: 9999 }}
+          className="w-64 bg-white rounded-xl shadow-xl border border-cream-200 overflow-hidden py-1 max-h-80 overflow-y-auto"
+        >
+          {TITLE_FONT_OPTIONS.map(opt => {
+            const isSelected = opt.value === value || (opt.value === "'Be Vietnam Pro', sans-serif" && !value);
+            return (
+              <button
+                key={opt.value}
+                onClick={() => select(opt)}
+                className={cn(
+                  'w-full text-left px-4 py-2.5 hover:bg-cream-50 flex items-center justify-between transition-colors',
+                  isSelected && 'bg-orange-50/60'
+                )}
+              >
+                <span
+                  // "default" renders in system sans; named fonts render in their own style
+                  style={opt.label !== 'default' ? { fontFamily: opt.value } : undefined}
+                  className={cn('text-[13px] font-medium', opt.label === 'default' ? 'text-warm-500 font-sans' : 'text-warm-900')}
+                >
+                  {opt.label}
+                </span>
+                {isSelected && <Check className="w-4 h-4 text-orange-500 shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};

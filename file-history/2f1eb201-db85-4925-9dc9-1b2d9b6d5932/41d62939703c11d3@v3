@@ -1,0 +1,560 @@
+# Backend Requirements & FE↔BE Alignment
+
+**Last updated:** 2026-05-16
+**Backend location:** `./backend/` (git branch `tuantd`)
+**Source of truth:**
+- API contract: `docs/backend-api-spec.md`
+- DB schema: `docs/db-schema.md`
+- Payment: `docs/payment-sepay-vietqr-spec.md`
+- BE architecture: `project_in4/BACKEND_SPEC.md`
+- BE code standards: `docs/code-standards-backend.md`, `project_in4/BACKEND_SAAS_STANDARDS.md`
+
+---
+
+## 1. OVERVIEW
+
+Backend là Spring Boot 3 (Java 21, Maven), nằm tại `./backend/`. Frontend (React 19 SPA) đã hoàn thành và đang chạy mock fallback. BE phải conform API contract FE đã định nghĩa.
+
+**Quyết định kiến trúc đã chốt:**
+- URL prefix: `/api/...` (KHÔNG có `/v1/`)
+- Plan model: per-event one-time, 4 tiers (`trial / memory / special_day / moment`)
+- Payment: Sepay + VietQR (KHÔNG dùng MoMo / VNPay)
+- Auth: Email + Google OAuth
+- Coupon: có
+- Admin app: có (auth/RBAC riêng, audit log bắt buộc)
+- Guest auth: `X-Session-ID` header (KHÔNG dùng cookie `UPLOAD_TOKEN`)
+
+**v1 scope là tổng thể** — KHÔNG còn khái niệm "non-goals v1" / "post-v1". Tài liệu này (cùng `backend-api-spec.md` + `db-schema.md` + `payment-sepay-vietqr-spec.md`) là spec đầy đủ để build toàn bộ BE trong v1, chia thành các phase implementation.
+
+---
+
+## 2. IMPLEMENTATION STATUS (2026-05-16)
+
+### 2.1 Core modules (Phase 3–4)
+
+| Module | BE Hiện trạng | Target | Action |
+|---|---|---|---|
+| Auth — login | ✗ login by `username` | login by `email` | Refactor User entity + AuthService |
+| Auth — register | ✓ implemented | ✓ chuẩn email | Update DTO + validation |
+| Auth — JWT + refresh + logout | ✓ implemented | ✓ giữ pattern | Verify với spec |
+| Auth — OTP forgot password | ✓ implemented | ✓ giữ | Verify TTL = 5 min, BCrypt hash |
+| Auth — verify email | ✗ chưa có | ✓ cần | Thêm endpoint + flow |
+| Auth — Google OAuth2 | ✗ chưa có | ✓ cần | Spring Security OAuth2 client + callback |
+| User CRUD | ✓ basic | Refactor | Bỏ `username` field, add `auth_provider`, `google_sub`, `email_verified_at` |
+| Event CRUD | ✗ controller rỗng | ✓ cần đầy đủ | Rebuild Entity + Service + Controller |
+| Occasion CRUD | ✗ EventAlbum entity tồn tại nhưng service rỗng | ✓ rename → Occasion | Rename + add relations + default constraint |
+| Media — presign | ✓ partial | Refactor sang 2-step flow | Add `client_upload_id`, atomic quota |
+| Media — confirm | ✗ chưa có | ✓ cần | New endpoint, idempotent |
+| Media — moderation | ✗ chưa có | ✓ cần | PATCH approve/reject endpoints |
+| Media — text post | ✗ chưa có | ✓ cần | Path qua confirm, type=text |
+| Liveshow SSE | ✗ chưa có | ✓ cần | SseEmitterManager + push events |
+| Plan/Subscription | ✗ PackagePlans entity rỗng | ✓ rebuild | New table với 4 plans seeded |
+| Payment — Sepay | ✗ chưa có | ✓ cần | Create payment + webhook |
+| Coupon | ✗ chưa có | ✓ cần | CRUD seed + validate + redeem |
+| Infrastructure (Redis, R2, Resend, JWT, RateLimit) | ✓ đã setup | ✓ giữ | Verify config |
+| Flyway migration | ✗ chưa có | ✓ cần | Add Flyway baseline + module migrations |
+| CORS | ✓ partial | ✓ verify | Whitelist FE origins từ env |
+
+### 2.2 Extended modules (Phase 5a–d)
+
+| Module | Group | Target | Action |
+|---|---|---|---|
+| Admin app — auth + JWT riêng | 5a Ops | ✓ cần | Separate `admin_users` table + admin JWT signing key + `/api/admin/*` routes |
+| Admin app — CRUD plans/coupons/payments/users/events | 5a Ops | ✓ cần | AdminController suite + audit hook trên mọi mutation |
+| Audit log — `audit_events` table | 5a Ops | ✓ cần | `AuditLogger` service + `@Auditable` aspect |
+| Refund API — user request + admin handle | 5a Ops | ✓ cần | `refund_requests` table + `payments.status` enum extend + email notification |
+| Multi-instance SSE — Redis Pub/Sub bridge | 5a Ops | ✓ cần | Publish domain events to Redis, fan-out per instance |
+| Archive add-on — original-quality storage | 5b Revenue | ✓ cần | Extend media columns (`original_url`, `original_size_bytes`), purchase flow |
+| Prorate / upgrade-discount | 5b Revenue | ✓ cần | Pricing engine + `payment_adjustments` table |
+| Export ZIP/PDF jobs | 5b Revenue | ✓ cần | `export_jobs` table + worker + signed download |
+| Comment system với threading | 5c Product | ✓ cần | `comments` table + CRUD + SSE event `comment.added` |
+| Co-host invite flow | 5c Product | ✓ cần | `event_members` table + invite token email + permission evaluator |
+| Custom fields per event | 5c Product | ✓ cần | `event_form_fields` + `guest_responses` tables + validation engine |
+| Resumable upload | 5c Product | ✓ cần | `upload_sessions` + R2 multipart + chunk integrity |
+| Multi-tenancy / org account | 5d Enterprise | ✓ cần | `organizations` + `organization_members` + event/payment FK |
+| i18n BE messages | 5d Enterprise | ✓ cần | `messages_*.properties` + `Accept-Language` negotiation + error code stability |
+
+---
+
+## 3. MISMATCHES — MUST FIX BEFORE INTEGRATION
+
+| # | Area | FE expects | BE current | Action | Priority |
+|---|---|---|---|---|---|
+| 1 | URL prefix | `/api/...` | `/api/v1/...` | Đổi tất cả `@RequestMapping` về `/api/...` | P0 |
+| 2 | Login field | `{ email, password }` | `{ username, password }` | LoginRequestDTO + AuthService dùng email | P0 |
+| 3 | User entity | `email` UNIQUE NOT NULL + `full_name VARCHAR(255)` + `plan` derived | `username` UNIQUE + `fullname VARCHAR(20)` + role_id FK | Migration: drop username/role_id, expand fullname, add auth_provider/google_sub/email_verified_at | P0 |
+| 4 | Naming | `occasions` | `event_albums` | Rename entity + table | P0 |
+| 5 | Event entity | shape mới (xem db-schema §4.1) | shape cũ (name/eventDate/address/...) | Rebuild Event entity | P0 |
+| 6 | Media entity | event_id + occasion_id direct + type enum + r2_key | polymorphic entityId/entityType + uploadToken cookie | Rebuild Media entity, bỏ polymorphism | P0 |
+| 7 | Upload flow | 2-step: presign → confirm | 1-step POST /medias/upload | Add MediaController với 2 endpoints | P0 |
+| 8 | Guest session | `X-Session-ID` header | `UPLOAD_TOKEN` cookie | GuestSessionFilter đọc header | P0 |
+| 9 | Plan model | per-event subscription (4 tiers) | không có | New tables: plans, event_subscriptions | P0 |
+| 10 | Payment system | Sepay + VietQR | không có | Implement theo `payment-sepay-vietqr-spec.md` | P1 |
+| 11 | Google OAuth | `/api/auth/oauth2/google` | không có | Spring Security OAuth2 client | P1 |
+| 12 | Coupon | validate + redeem on paid | không có | CouponService | P1 |
+| 13 | SSE live stream | `GET /api/e/:id/liveshow/media/stream` | không có | SseEmitterManager + LiveshowController | P1 |
+| 14 | Moderation | PATCH approve/reject | không có | MediaController endpoints | P2 |
+| 15 | Email verify | `POST /api/auth/verify-email` | không có | AuthService.verifyEmail() | P2 |
+| 16 | Avatar upload | endpoint + return avatar_url | không có | Optional, defer nếu UI chưa cần |
+| 17 | Admin module | `/api/admin/*` | không có | AdminController suite + separate JWT signing | P3 (Phase 5a) |
+| 18 | Audit log | log mọi mutation important | không có | `AuditLogger` aspect | P3 (Phase 5a) |
+| 19 | Refund API | `POST /api/payments/:id/refund-request` | không có | `refund_requests` table + admin handler | P3 (Phase 5a) |
+| 20 | SSE scale | Redis Pub/Sub bridge | in-memory only | Refactor `SseEmitterManager` → publish events Redis | P3 (Phase 5a) |
+| 21 | Archive add-on | `POST /api/events/:id/archive-addon` | không có | Storage tier + purchase flow | P3 (Phase 5b) |
+| 22 | Prorate | `POST /api/payments/preview` | không có | Pricing engine + adjustment table | P3 (Phase 5b) |
+| 23 | Export jobs | `POST /api/events/:id/exports` | không có | Worker + artifact storage | P3 (Phase 5b) |
+| 24 | Comments | `POST /api/events/:id/comments` | không có | Comments table + SSE event | P3 (Phase 5c) |
+| 25 | Co-host | `POST /api/events/:id/invites` | không có | event_members + permission evaluator | P3 (Phase 5c) |
+| 26 | Custom fields | `GET /api/events/:id/form-fields` | không có | event_form_fields + guest_responses | P3 (Phase 5c) |
+| 27 | Resumable upload | `POST /api/media/upload-session/init` | không có | upload_sessions + R2 multipart | P3 (Phase 5c) |
+| 28 | Org account | `POST /api/orgs` | không có | organizations + organization_members | P3 (Phase 5d) |
+| 29 | i18n | `Accept-Language` negotiation | không có | MessageSource bundle | P3 (Phase 5d) |
+
+P0 = blocker cho core integration. P1 = blocker cho launch (payment + OAuth). P2 = nice-to-have. P3 = extended modules, KHÔNG block Phase 3-4 launch nhưng vẫn nằm trong v1 scope.
+
+---
+
+## 4. CANONICAL DATA MODELS
+
+Đầy đủ tại `docs/db-schema.md`. Tóm tắt:
+
+```text
+User:                { id, email, full_name, avatar_url, auth_provider, email_verified_at,
+                       plan (derived) }
+Event:               { id, host_id, title, subtitle, slug, short_code, event_type,
+                       cover_image_url, status, starts_at, location, is_public,
+                       access_password, qr_scan_count, settings(JSONB),
+                       occasions[], subscription }
+Occasion:            { id, event_id, name, is_default, sort_order, media_count }
+Media:               { id, event_id, occasion_id, type, r2_url, thumbnail_url,
+                       mime_type, file_size_bytes, width, height, duration_seconds,
+                       display_name, content, bg_style, moderation_status,
+                       uploaded_at }
+Plan:                { id, slug, name_vn, price_vnd, max_photos, max_videos,
+                       max_occasions, retention_months, allow_*, sort_order }
+EventSubscription:   { id, event_id, plan_id, payment_id, status, activated_at,
+                       expires_at }
+Payment:             { id, user_id, event_id, plan_id, amount_vnd, discount_amount_vnd,
+                       final_amount_vnd, coupon_id, status, sepay_order_id,
+                       sepay_qr_url, sepay_transaction_id, paid_at, expires_at }
+Coupon:              { id, code, discount_type, discount_value, min_order_vnd,
+                       applicable_plan_id, max_uses, used_count, expires_at, is_active }
+```
+
+---
+
+## 5. INTEGRATION CHECKLIST
+
+Trước khi switch FE từ mock mode sang real BE (`VITE_MOCK_FALLBACK=false`):
+
+### Phase 1 — Foundation (BE refactor)
+- [ ] Flyway added + V1-V9 migrations applied to dev DB
+- [ ] BE entities rebuilt: User (email), Event, Occasion, Media, Plan, Payment, Subscription, Coupon
+- [ ] URL prefix changed to `/api/` everywhere
+- [ ] CORS config với env `CORS_ALLOWED_ORIGINS`
+- [ ] `ddl-auto=validate` (Flyway authoritative)
+
+### Phase 2 — Auth
+- [ ] Login by email (not username)
+- [ ] Register / refresh / logout JWT working
+- [ ] OTP forgot password flow tested
+- [ ] Email verify endpoint
+- [ ] Google OAuth callback → redirect FE `/auth/callback#access_token=...`
+
+### Phase 3 — Event + Occasion + Permissions
+- [ ] Event CRUD fully working
+- [ ] Auto-create default occasion khi tạo event
+- [ ] `GET /api/events/:id/permissions` returns correct quotas
+- [ ] `GET /api/e/:short_code` public resolve
+- [ ] Private event password (BCrypt) verify
+
+### Phase 4 — Media
+- [ ] Presign + confirm flow với `client_upload_id` idempotency
+- [ ] Quota enforcement atomic (SELECT FOR UPDATE)
+- [ ] Text post path
+- [ ] Approve / reject (PATCH)
+- [ ] HEAD R2 verify on confirm
+- [ ] Async thumbnail generation
+
+### Phase 5 — Liveshow SSE
+- [ ] SSE endpoint streams `media.added`, `media.approved`, `media.deleted`, `heartbeat`
+- [ ] FE `useLiveEventMedia` integration test
+
+### Phase 6 — Payment + Coupon
+- [ ] 4 plans seeded
+- [ ] `POST /api/payments` returns valid Sepay QR
+- [ ] Sepay webhook verified + idempotent activation
+- [ ] Coupon validate + redeem on paid
+- [ ] Pending payment cleanup scheduler
+- [ ] Receipt email sent via Resend
+
+### Phase 7 — Polish
+- [ ] Swagger OpenAPI updated
+- [ ] Rate limit configured per endpoint
+- [ ] All P0/P1 mismatches above resolved
+- [ ] FE `VITE_MOCK_FALLBACK=false` + smoke test trên production
+
+---
+
+## 6. FRONTEND SIDE TASKS (sau khi BE done)
+
+Khi BE Phase 1-6 hoàn tất, FE cần:
+
+- [ ] Đổi `VITE_MOCK_FALLBACK=false` mặc định
+- [ ] Update `endpoints.ts` đảm bảo URL khớp `/api/...`
+- [ ] Update `User.plan` type từ `'free' | 'event' | 'business'` → `'trial' | 'memory' | 'special_day' | 'moment'`
+- [ ] Update `EventPermissions` consumer code để dùng `plan_slug`
+- [ ] Update pricing UI hiển thị 4 tier với name_vn
+- [ ] Add Payment modal (QR display + polling) cho upgrade flow
+- [ ] Add Coupon input field trong checkout
+- [ ] Add Google OAuth button → redirect `/api/auth/oauth2/google`
+- [ ] Update PricingTable component với plan_slug mới
+- [ ] Verify upload flow gửi đúng `client_upload_id`
+- [ ] Verify SSE endpoint path matches
+
+---
+
+## 7. SECURITY ALIGNMENT
+
+| Concern | BE responsibility | FE responsibility |
+|---|---|---|
+| Auth | Validate JWT, blacklist on logout, BCrypt password | Store JWT securely (Zustand persist), refresh on 401 |
+| Authorization | `@PreAuthorize` + check `host_id` ownership | UI hide actions user không có quyền |
+| Guest identity | Trust `X-Session-ID` header (chỉ track upload) | Generate UUID, persist `memoraize_guest_sid` localStorage |
+| Private event | BCrypt-compare `X-Event-Password` | Send header khi cần |
+| Upload validation | MIME whitelist, size limit, virus scan (v2) | Client-side validate trước presign (UX) |
+| Webhook | Verify `Authorization: Apikey <secret>` constant-time | N/A |
+| CORS | Whitelist origins | N/A |
+| Rate limit | Bucket4j per endpoint | N/A (BE enforce) |
+
+---
+
+## 8. PERFORMANCE TARGETS
+
+| Metric | Target | Note |
+|---|---|---|
+| P95 latency `GET /api/e/:short_code` | < 100ms | Redis cache 5 min |
+| P95 latency upload presign | < 200ms | Bao gồm atomic quota check |
+| P95 latency confirm | < 500ms | Bao gồm HEAD R2 |
+| SSE event push latency | < 1s | Từ confirm → liveshow nhận |
+| Webhook handle time | < 2s | Sepay timeout 10s |
+| Concurrent SSE per event | 50+ | In-memory, single instance |
+| DB connections | pool size 20 | HikariCP default |
+
+---
+
+## 9. EXTENDED v1 MODULES (summary)
+
+Đây là các module v1 **MỞ RỘNG** ngoài core (Auth/Event/Occasion/Media/Liveshow/Payment/Coupon). Chi tiết scope/data model/API/integration ở §10. Tất cả đều nằm trong v1 scope, build theo sequencing §11.
+
+| # | Module | Group | Decision context |
+|---|---|---|---|
+| 1 | Admin web app | 5a Ops | Auth/JWT riêng + RBAC tối thiểu role `admin`. CRUD plans/coupons/payments/users/events. Mọi mutation gọi audit log. |
+| 2 | Audit log | 5a Ops | `audit_events` append-only. Bắt buộc cho admin mutation + payment activation + moderation. |
+| 3 | Refund API | 5a Ops | User request + admin approve/reject. Sepay không có refund API tự động → BE chỉ ghi nhận status, hoàn tiền thủ công qua banking, mark refunded sau khi admin xác nhận. |
+| 4 | Multi-instance SSE | 5a Ops | Redis Pub/Sub bridge cho `media.added/.approved/.deleted/.subscription.activated/.comment.added`. FE endpoint không đổi. |
+| 5 | Archive add-on (original-quality) | 5b Revenue | Mỗi media có thêm `original_url` + `original_size_bytes`. Add-on purchase per-event extend retention của original layer. |
+| 6 | Prorate / upgrade-discount | 5b Revenue | Pricing engine + `payment_adjustments` table. `POST /api/payments/preview` trả breakdown trước khi tạo payment thật. |
+| 7 | Export ZIP/PDF jobs | 5b Revenue | `export_jobs` table + Spring `@Async` worker + R2 artifact + signed download URL. |
+| 8 | Comment threading | 5c Product | `comments` table với `parent_comment_id` (1 cấp đủ). SSE event `comment.added`. KHÔNG trộn với `media.type=text`. |
+| 9 | Co-host invite | 5c Product | `event_members` + invite token email + `EventPermissionEvaluator`. Roles: owner/editor/moderator/viewer. |
+| 10 | Custom fields | 5c Product | `event_form_fields` + `guest_responses` (KHÔNG nhét vào `media.content`). Validation per event khi confirm upload. |
+| 11 | Resumable upload | 5c Product | `upload_sessions` + R2 multipart hoặc TUS-like. `client_upload_id` đã có làm idempotency key. |
+| 12 | Multi-tenancy / org | 5d Enterprise | `organizations` + `organization_members`. `events.organization_id` nullable (fallback `host_id` cá nhân). Billing scope mở rộng. |
+| 13 | i18n BE messages | 5d Enterprise | `MessageSource` + `messages_vi.properties` + `messages_en.properties`. Locale negotiation qua `Accept-Language`. Error code stable. |
+
+---
+
+## 10. EXTENDED v1 MODULES (detail)
+
+Bốn nhóm logic theo mục đích vận hành. Mỗi module có **Scope / Data model / API / Integration notes** đủ để code không cần brainstorm lại.
+
+### 10.1 Operational Maturity Group (Phase 5a)
+
+#### 10.1.1 Admin Web App
+
+- **Scope:** Công cụ nội bộ cho operator quản lý plan, coupon, payment, user support, system config. Frontend admin app sẽ được FE team build sau theo cùng contract; BE expose `/api/admin/*` đầy đủ trong v1.
+- **Data model:**
+  - `admin_users`: `id`, `email UNIQUE`, `password_hash`, `full_name`, `role` (`super_admin/admin/support`), `is_active`, `last_login_at`, `created_at`
+- **API:** Toàn bộ tiền tố `/api/admin/*`. Auth qua JWT riêng (signing key khác user JWT) với claim `admin_role`.
+  - `POST /api/admin/login` — `{ email, password }` → `{ admin_token, admin_user }`
+  - `GET /api/admin/users` — list paginated + search
+  - `PATCH /api/admin/users/:id` — disable/enable, reset password
+  - `GET /api/admin/events` — list all events + filter by host
+  - `GET /api/admin/payments` — list + filter status
+  - `PATCH /api/admin/payments/:id` — manual mark paid/refunded (with audit log)
+  - `POST /api/admin/plans`, `PATCH /api/admin/plans/:id` — Plan CRUD (override Flyway seed)
+  - `POST /api/admin/coupons`, `PATCH /api/admin/coupons/:id`, `DELETE /api/admin/coupons/:id`
+  - `GET /api/admin/audit-events` — query audit log
+- **Integration notes:** Admin endpoints **bắt buộc** gọi `AuditLogger.log()` trên mọi mutation. Admin JWT lifetime 1h (ngắn hơn user). Rate limit `/api/admin/login` 5 req / 1 min per IP.
+
+#### 10.1.2 Audit Log
+
+- **Scope:** Log mọi action quan trọng — login (user + admin), payment activation, media moderation, event settings update, admin actions, refund handling.
+- **Data model:**
+  - `audit_events`: `id`, `actor_type` (`user/admin/system/webhook`), `actor_id` (UUID nullable), `target_type` (`event/media/payment/coupon/user/refund_request/...`), `target_id` (UUID), `action` (string verb, eg. `payment.activated`, `media.approved`), `metadata JSONB`, `ip`, `user_agent`, `created_at`
+  - Indexes: `idx_audit_actor (actor_id, created_at DESC)`, `idx_audit_target (target_type, target_id, created_at DESC)`
+- **API:**
+  - `GET /api/admin/audit-events` — admin only, filter by `actor_type/actor_id/target_type/target_id/action/date_range`, paginated
+- **Integration notes:**
+  - Implement `@Auditable(action="...", target="...")` aspect hoặc gọi explicit `AuditLogger.log()` trong service.
+  - Append-only — không UPDATE/DELETE. Partition theo tháng nếu volume cao (defer optimization).
+  - Logger gọi async (`@Async`) để không block request, queue Redis nếu cần backpressure.
+
+#### 10.1.3 Refund API
+
+- **Scope:** User yêu cầu refund payment đã thành công. Admin review + approve/reject. Vì Sepay không có refund API, hoàn tiền thủ công qua banking — BE chỉ tracking state.
+- **Data model:**
+  - `refund_requests`: `id`, `payment_id FK`, `user_id FK`, `reason TEXT`, `status` (`pending/approved/rejected/refunded`), `requested_at`, `handled_by_admin_id FK NULL`, `handled_at TIMESTAMPTZ NULL`, `admin_notes TEXT NULL`, `bank_transfer_ref VARCHAR(100) NULL`
+  - Extend `payments.status` enum: thêm `refund_pending`, `refunded`, `refund_rejected`
+- **API:**
+  - `POST /api/payments/:id/refund-request` (user) — `{ reason }` → `{ refund_request }`
+  - `GET /api/payments/:id/refund` (user) — check status
+  - `GET /api/admin/refund-requests` — admin list
+  - `PATCH /api/admin/refund-requests/:id` — admin `{ status, admin_notes, bank_transfer_ref }`
+- **Integration notes:**
+  - Trigger email qua Resend khi đổi status (user nhận update).
+  - Audit log mọi state change.
+  - Khi `status=refunded` → cập nhật `payments.status=refunded` + `event_subscriptions.status=cancelled` nếu event chưa hết hạn.
+  - Rate limit user request 1 refund per payment per 24h.
+
+#### 10.1.4 Multi-Instance SSE
+
+- **Scope:** `SseEmitterManager` v1 single-instance. Khi deploy multi-instance, publish domain events qua Redis Pub/Sub để mỗi instance fan-out tới SSE clients của nó.
+- **Data model:** Không thêm DB. Redis channel naming:
+  - `sse:event:{eventId}:media` — `media.added/.approved/.deleted`
+  - `sse:event:{eventId}:comment` — `comment.added`
+  - `sse:event:{eventId}:subscription` — `subscription.activated`
+- **API:** Không đổi FE endpoint (`GET /api/e/:id/liveshow/media/stream`). Hợp đồng SSE event payload giữ nguyên.
+- **Integration notes:**
+  - Refactor `SseEmitterManager` thành interface với 2 impl: `InMemorySseEmitterManager` (dev/single-instance) + `RedisPubSubSseEmitterManager` (production multi-instance).
+  - Config qua `app.sse.transport=in_memory|redis_pubsub` (default `in_memory`, prod set `redis_pubsub`).
+  - Heartbeat 30s + reconnect logic FE giữ nguyên.
+  - Cleanup connection registry: instance maintain `ConcurrentHashMap<eventId, List<SseEmitter>>` + remove on disconnect.
+
+### 10.2 Revenue & Pricing Group (Phase 5b)
+
+#### 10.2.1 Archive Add-on (Original-Quality Storage)
+
+- **Scope:** Add-on purchase cho phép giữ original-quality files (chưa được optimize) trong R2 dài hạn. Optimized files (display + thumbnail) vẫn dùng cho gallery/liveshow.
+- **Data model:**
+  - Extend `media`: thêm `original_url TEXT NULL`, `original_size_bytes BIGINT NULL`, `original_archived_at TIMESTAMPTZ NULL`
+  - `archive_purchases`: `id`, `event_id FK`, `payment_id FK`, `price_vnd`, `purchased_at`, `expires_at` (eg. +12 months)
+  - Extend `plans`: thêm `archive_addon_price_vnd INTEGER NULL` (NULL = không cho mua, plan thấp)
+- **API:**
+  - `POST /api/events/:id/archive-addon` — `{ coupon_code? }` → trả Sepay QR như payment thường
+  - `GET /api/events/:id/archive-status` — `{ has_archive, expires_at, originals_count }`
+  - `GET /api/media/:id/original` — host only, signed R2 URL của original
+- **Integration notes:**
+  - Upload flow giữ nguyên `client_upload_id`. Khi confirm, BE check `archive_purchases` active của event → nếu có, upload original lên R2 path `originals/{event_id}/{media_id}` cùng với display version.
+  - Cleanup scheduler: archive_purchases `expires_at` < now → xóa R2 originals + set `original_url = NULL`. Optimized files giữ nguyên.
+  - Default plan v1: chỉ `moment` cho phép archive add-on (`archive_addon_price_vnd=199000`); `trial/memory/special_day` để NULL.
+
+#### 10.2.2 Prorate / Upgrade-Discount
+
+- **Scope:** Khi event đã mua plan thấp upgrade lên plan cao, hệ thống tính discount thay vì bắt trả full price. Cũng dùng cho preview pricing trước khi user click confirm.
+- **Data model:**
+  - `payment_adjustments`: `id`, `payment_id FK`, `type` (`prorate_credit/coupon_discount/manual_credit`), `amount_vnd` (negative for discount), `description TEXT`, `related_payment_id FK NULL` (nếu prorate từ payment trước)
+- **API:**
+  - `POST /api/payments/preview` — `{ event_id, plan_id, coupon_code? }` → `{ base_price, prorate_credit, coupon_discount, final_amount, breakdown[] }`
+- **Integration notes:**
+  - Pricing engine logic: `final_amount = base_price - prorate_credit - coupon_discount`. Prorate credit = unused remaining days của plan hiện tại × pro-rata factor (eg. 80% credit nếu mua trong vòng 7 ngày).
+  - Khi user confirm upgrade, gọi `POST /api/payments` thường — BE re-compute breakdown (KHÔNG trust preview value từ FE) + insert vào `payment_adjustments` sau khi payment thành công.
+  - Rules theo plan hiện tại + thời điểm mua + campaign + coupon — config qua app properties hoặc Flyway seed.
+
+#### 10.2.3 Export ZIP/PDF Jobs
+
+- **Scope:** Host export ảnh/video/text theo event hoặc occasion thành ZIP/PDF, nhận signed link tải sau khi job hoàn tất.
+- **Data model:**
+  - `export_jobs`: `id`, `event_id FK`, `occasion_id FK NULL` (NULL = whole event), `requested_by_user_id FK`, `format` (`zip/pdf`), `filter JSONB` (approved_only, date_range...), `status` (`queued/processing/ready/failed/expired`), `progress_pct INTEGER`, `r2_artifact_key VARCHAR(500) NULL`, `download_url_expires_at TIMESTAMPTZ NULL`, `error_message TEXT NULL`, `created_at`, `started_at NULL`, `completed_at NULL`
+- **API:**
+  - `POST /api/events/:id/exports` — `{ occasion_id?, format, filter? }` → `{ job_id, status: 'queued' }`
+  - `GET /api/exports/:jobId` — `{ job_id, status, progress_pct, download_url?, expires_at? }`
+  - `GET /api/exports/:jobId/download` — 302 redirect tới signed R2 URL (TTL 1h)
+  - `GET /api/events/:id/exports` — list host's recent export jobs (paginated)
+- **Integration notes:**
+  - Worker: Spring `@Async` + thread pool dedicated (eg. 2-4 threads). Update `progress_pct` mỗi 10% để FE poll thấy progress.
+  - ZIP: stream files từ R2 vào ZipOutputStream → upload streaming tới R2 artifact path `exports/{event_id}/{job_id}.zip`.
+  - PDF: dùng `iText` hoặc `Apache PDFBox` để compose pages (1 media/page hoặc grid).
+  - Cleanup scheduler: `expires_at` (created_at + 7 days) → xóa R2 artifact + set `status=expired`.
+  - Policy theo plan: `plans.allow_export=true` mới được request. `special_day` chỉ ZIP, `moment` cả ZIP+PDF.
+  - Rate limit user 5 export job per event per 24h.
+
+### 10.3 Product Feature Expansion Group (Phase 5c)
+
+#### 10.3.1 Comment System với Threading
+
+- **Scope:** Guest/host bình luận dưới media hoặc trong event gallery. Threading 1 cấp (parent_comment_id NULL hoặc → 1 parent, không reply-of-reply).
+- **Data model:**
+  - `comments`: `id`, `event_id FK`, `media_id FK NULL`, `parent_comment_id FK NULL`, `author_user_id FK NULL`, `author_session_id VARCHAR(64) NULL`, `display_name VARCHAR(100)`, `content TEXT`, `moderation_status` (`pending/approved/rejected`), `created_at`, `deleted_at NULL`
+  - Constraint: `author_user_id` HOẶC `author_session_id` không NULL (XOR)
+- **API:**
+  - `GET /api/events/:id/comments` — paginated + filter `media_id?`
+  - `GET /api/media/:id/comments` — paginated
+  - `POST /api/events/:id/comments` — `{ media_id?, parent_comment_id?, display_name, content }` (guest qua `X-Session-ID`)
+  - `DELETE /api/comments/:id` — author hoặc host
+  - `PATCH /api/admin/comments/:id` — admin moderation `{ status }`
+- **Integration notes:**
+  - SSE: extend stream với event `comment.added` payload `{ comment_id, event_id, media_id, parent_comment_id, content, display_name, created_at }`.
+  - Rate limit: 10 comment / 1 min per `X-Session-ID` hoặc `user_id`.
+  - Soft delete (set `deleted_at`). FE hide khi `deleted_at != NULL` hoặc `moderation_status=rejected`.
+  - Auto-approve ở v1 nếu event setting `comment_moderation=off`. Default `off`.
+
+#### 10.3.2 Co-Host Invite Flow
+
+- **Scope:** Host chính mời người khác cùng quản lý event với role giới hạn.
+- **Data model:**
+  - `event_members`: `id`, `event_id FK`, `user_id FK NULL` (NULL trước khi accept), `email VARCHAR(255)`, `role` (`owner/editor/moderator/viewer`), `invite_token VARCHAR(100) UNIQUE NULL`, `invite_token_expires_at TIMESTAMPTZ NULL`, `invited_by_user_id FK`, `invited_at`, `accepted_at NULL`
+  - Constraint: `(event_id, user_id) UNIQUE WHERE user_id IS NOT NULL`
+- **API:**
+  - `POST /api/events/:id/invites` — `{ email, role }` → tạo `event_members` row + send email với invite link
+  - `POST /api/events/invites/accept` — `{ invite_token }` (auth required) → link user_id, set accepted_at
+  - `GET /api/events/:id/members` — list members (host only)
+  - `PATCH /api/events/:id/members/:userId` — `{ role }` (owner only)
+  - `DELETE /api/events/:id/members/:userId` — remove member (owner only)
+- **Integration notes:**
+  - Permission roles:
+    - `owner` — full access, KHÔNG được DELETE event
+    - `editor` — edit settings, manage occasions/media, can't delete event
+    - `moderator` — approve/reject media + delete media, không edit settings
+    - `viewer` — read-only
+  - Replace `events.host_id` check trong service bằng `EventPermissionEvaluator.canAct(eventId, userId, action)`.
+  - Invite token: random 32 chars, TTL 7 days. Resend email max 3 lần / invite.
+  - Plan check: `plans.allow_co_host=true` mới cho host invite. V1 chỉ plan `moment` enable.
+
+#### 10.3.3 Custom Fields per Event
+
+- **Scope:** Host cấu hình form guest upload: câu hỏi tùy chỉnh, required/optional, kiểu field, thứ tự hiển thị.
+- **Data model:**
+  - `event_form_fields`: `id`, `event_id FK`, `field_key VARCHAR(50)`, `label VARCHAR(255)`, `type` (`text/number/select/checkbox/textarea`), `required BOOLEAN`, `options JSONB NULL` (cho select/checkbox), `sort_order INTEGER`, `created_at`
+  - `guest_responses`: `id`, `event_id FK`, `media_id FK NULL` (NULL nếu response độc lập), `session_id VARCHAR(64)`, `answers JSONB` (`{ field_key: value, ... }`), `submitted_at`
+  - Constraint: `(event_id, field_key) UNIQUE`
+- **API:**
+  - `GET /api/events/:id/form-fields` — list (public for guest upload UI)
+  - `POST /api/events/:id/form-fields` — `{ field_key, label, type, required, options?, sort_order }` (host only)
+  - `PATCH /api/events/:id/form-fields/:fieldId` — update
+  - `DELETE /api/events/:id/form-fields/:fieldId` — delete
+  - `POST /api/events/:id/form-responses` — `{ media_id?, answers }` (guest, gửi cùng confirm upload hoặc độc lập)
+  - `GET /api/events/:id/form-responses` — host list + export CSV
+- **Integration notes:**
+  - Validation: khi guest `POST /upload/confirm`, BE check required fields đã submit (qua `media_id` link với `guest_responses`).
+  - KHÔNG nhét vào `media.content` — `content` chỉ cho text-post.
+  - Plan check: `plans.allow_custom_fields=true` mới được dùng. V1: `special_day` + `moment`.
+
+#### 10.3.4 Resumable Upload
+
+- **Scope:** Upload file lớn (video) có thể resume sau khi mất mạng.
+- **Data model:**
+  - `upload_sessions`: `id`, `client_upload_id VARCHAR(64) UNIQUE`, `event_id FK`, `occasion_id FK`, `user_id FK NULL`, `session_id VARCHAR(64) NULL`, `filename VARCHAR(500)`, `mime_type VARCHAR(100)`, `total_size_bytes BIGINT`, `chunk_size_bytes INTEGER`, `total_chunks INTEGER`, `uploaded_chunks JSONB` (`[1,2,3]` chunk numbers done), `r2_upload_id VARCHAR(200)` (R2 multipart upload ID), `r2_key VARCHAR(500)`, `status` (`active/completed/expired/cancelled`), `expires_at TIMESTAMPTZ` (created_at + 24h), `created_at`, `completed_at NULL`
+- **API:**
+  - `POST /api/media/upload-session/init` — `{ client_upload_id, event_id, occasion_id, filename, mime_type, total_size_bytes, chunk_size_bytes }` → `{ session_id, r2_upload_id, chunk_urls[] }` (presigned PUT per chunk)
+  - `PUT` — client upload chunk trực tiếp lên R2 presigned URL
+  - `POST /api/media/upload-session/:id/chunk-complete` — `{ chunk_number, etag }`
+  - `POST /api/media/upload-session/:id/complete` — `{ display_name, content? }` → finalize R2 multipart + create Media row (như confirm flow thường)
+  - `DELETE /api/media/upload-session/:id` — cancel + abort R2 multipart
+  - `GET /api/media/upload-session/:id` — `{ uploaded_chunks, total_chunks, status }` để resume
+- **Integration notes:**
+  - Khi client mất mạng → restart browser → `GET /api/media/upload-session/:id` (lookup by `client_upload_id`) → resume từ chunk chưa upload.
+  - Cleanup scheduler: `expires_at < NOW()` + `status=active` → abort R2 multipart + set `status=expired`.
+  - Resumable available cho video > 50MB (config). File nhỏ vẫn dùng 1-shot presign như trước.
+
+### 10.4 Enterprise / Scale Group (Phase 5d)
+
+#### 10.4.1 Multi-Tenancy / Org Account
+
+- **Scope:** Công ty/team có nhiều thành viên, nhiều event, billing theo organization. Cá nhân hosting vẫn hoạt động (events.organization_id NULL).
+- **Data model:**
+  - `organizations`: `id`, `name VARCHAR(255)`, `slug VARCHAR(100) UNIQUE`, `billing_email VARCHAR(255)`, `tax_id VARCHAR(50) NULL`, `created_at`, `created_by_user_id FK`
+  - `organization_members`: `id`, `org_id FK`, `user_id FK`, `role` (`owner/admin/member`), `joined_at`
+  - Extend `events`: add `organization_id FK NULL` (NULL = personal event)
+  - Extend `payments`: add `organization_id FK NULL` (NULL = personal payment)
+- **API:**
+  - `POST /api/orgs` — `{ name, slug, billing_email }` → user becomes org owner
+  - `GET /api/orgs` — list orgs current user is member of
+  - `GET /api/orgs/:id` — org detail (member only)
+  - `PATCH /api/orgs/:id` — owner only
+  - `POST /api/orgs/:id/members` — `{ email, role }` → invite (email link)
+  - `POST /api/orgs/invites/accept` — `{ invite_token }`
+  - `DELETE /api/orgs/:id/members/:userId` — owner only
+  - `GET /api/orgs/:id/events` — list events scoped to org
+  - `GET /api/orgs/:id/payments` — list payments scoped to org
+- **Integration notes:**
+  - Event creation flow: client gửi `organization_id?` trong `POST /api/events`. Nếu set, BE check user là member của org.
+  - Permission: org owner/admin có access mọi event của org (giống host_id). Member chỉ access event họ tạo.
+  - Co-host (10.3.2) vẫn dùng song song — org có thể giảm cần co-host, nhưng giữ cả 2 mechanism.
+  - Quota: vẫn per-event qua plan/subscription. Org chỉ là billing scope.
+
+#### 10.4.2 i18n BE Messages
+
+- **Scope:** BE trả error message + email body theo locale. V1 ưu tiên Vietnamese, có English fallback.
+- **Data model:** Không thêm DB. Bundle file:
+  - `backend/src/main/resources/messages_vi.properties`
+  - `backend/src/main/resources/messages_en.properties`
+  - Mỗi error code có entry, eg. `error.quota_exceeded=Sự kiện đã đạt giới hạn {0} ảnh`
+- **API:** Không endpoint mới. Thay đổi behavior:
+  - Mọi response gửi header `Content-Language: vi` hoặc `en` theo locale negotiation.
+  - Request có `Accept-Language: vi-VN,vi;q=0.9` → BE chọn `vi`. Fallback `en`.
+  - Email subject + body localize theo user's `preferred_locale` (thêm cột vào `users`, default `vi`).
+- **Integration notes:**
+  - Spring `MessageSource` bean + `LocaleResolver` (`AcceptHeaderLocaleResolver`).
+  - GlobalExceptionHandler dùng `messageSource.getMessage(errorCode, args, locale)`.
+  - User entity thêm `preferred_locale VARCHAR(5) DEFAULT 'vi'` (`vi` / `en`).
+  - Error code names KHÔNG localize (vẫn `QUOTA_EXCEEDED`) — chỉ `message` field.
+  - Log internal vẫn English (không localize log).
+
+---
+
+## 11. v1 BUILD SEQUENCING
+
+Toàn bộ v1 chia thành 4 build groups. Mỗi group có internal dependency rõ:
+
+### Phase 3 — Foundation (P0, blocking everything)
+Flyway + entity rebuild + URL prefix + CORS. Xem `project-roadmap.md` Phase 3 cho task chi tiết.
+
+### Phase 4 — Core Modules (P1, blocking launch)
+Auth (Email + Google OAuth + Verify) → Event/Occasion → Media (2-step + moderation + text post) → Liveshow SSE in-memory → Payment Sepay → Coupon. Xem `project-roadmap.md` Phase 4.
+
+### Phase 5 — Extended Modules (P3, in v1 scope but không block soft launch)
+
+Recommended sequencing (theo dependency):
+
+1. **5a Ops first** — Admin app (10.1.1) + Audit log (10.1.2) + Refund API (10.1.3) + Multi-instance SSE (10.1.4)
+   - Admin và Audit phải build cùng nhau (admin mutation phải log).
+   - Refund cần Audit + có thể optional Admin (refund admin handle qua admin app).
+   - Multi-instance SSE độc lập, có thể skip nếu single-instance deploy → đến khi cần scale.
+
+2. **5b Revenue second** — Archive (10.2.1) + Prorate (10.2.2) + Export (10.2.3)
+   - Archive cần Payment (đã có Phase 4) + R2 storage tier.
+   - Prorate cần Audit (debug billing).
+   - Export độc lập, cần worker pool.
+
+3. **5c Product third** — Comment (10.3.1) + Co-host (10.3.2) + Custom fields (10.3.3) + Resumable upload (10.3.4)
+   - Comment cần moderation (đã có Phase 4) + SSE (Phase 4 hoặc 5a multi-instance).
+   - Co-host cần Admin để emergency cleanup nếu cần.
+   - Custom fields độc lập.
+   - Resumable upload cần R2 multipart API + cleanup scheduler.
+
+4. **5d Enterprise last** — Multi-tenancy (10.4.1) + i18n (10.4.2)
+   - Multi-tenancy đụng nhiều endpoint (event/payment owner check) → làm cuối khi core stable.
+   - i18n có thể parallel với bất kỳ phase nào, nhưng làm cuối để tận dụng all error codes ổn định.
+
+### Phase 6 — Integration & Launch
+FE switch sang real BE. Test toàn bộ flow.
+
+### Phase 7 — Quality & Hardening
+Test coverage, load test, security audit. Parallel với Phase 5 và sau Phase 6.
+
+---
+
+## 12. UNRESOLVED QUESTIONS
+
+1. **R2 public domain** — `cdn.memoraize.vn` (custom) hay raw `*.r2.dev`? Đề xuất custom cho production, raw cho dev.
+2. **Subscription expiry behavior** — Khi `retention_months` hết hạn, gallery vẫn xem được nhưng không upload thêm? Hay lock toàn bộ event? Decision pending pricing test.
+3. **Export ZIP/PDF policy** — Plan `special_day` cho ZIP, `moment` cho ZIP+PDF — đúng vậy hay cả 2 cho cả 2 plan?
+4. **Archive add-on price** — V1 propose 199k VND / event cho `moment`. Có cần test pricing hay confirm luôn?
+5. **Co-host max members** — Mỗi event được mời tối đa bao nhiêu co-host? Đề xuất: `editor=3`, `moderator=5`, `viewer=unlimited`.
+6. **Org member quota** — Mỗi org được bao nhiêu member? Plan-based hay flat?
+7. **Custom fields plan gate** — Đề xuất `special_day` + `moment`. `trial` + `memory` không có custom fields. Đúng vậy?
+8. **i18n scope** — Email body + error message — còn gì khác cần localize (eg. plan name display)?
+
+> Sepay credentials, PostgreSQL, Redis, JWT secret, Google OAuth client ID/secret — user cung cấp env vars khi vào implementation phase. Spec dùng placeholders.

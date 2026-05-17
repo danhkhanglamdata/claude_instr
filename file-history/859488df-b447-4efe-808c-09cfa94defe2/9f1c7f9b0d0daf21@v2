@@ -1,0 +1,56 @@
+# Phase 3: Low Priority Design System Fixes
+
+## Context
+Final phase addresses minor violations: DatePicker stone-*, Login/Register borders, and LandingPage rounded-full token usage.
+
+---
+
+## P3-A: DatePicker.tsx Stone-* and Inline Hex
+
+### File (find via Glob first)
+```bash
+Glob: **/*DatePicker*.tsx
+```
+
+### Changes
+- `border-stone-200` → `border-cream-200`
+- `text-stone-400` → `text-warm-400`
+- `text-stone-800` → `text-warm-900`
+- `text-stone-600` → `text-warm-600`
+- `text-stone-300` → `text-warm-400`
+- `bg-stone-50` → `bg-cream-50`
+- `hover:bg-stone-50` → `hover:bg-cream-50`
+- Inline style `background: #f5f5f4` → `bg-cream-50` class
+
+---
+
+## P3-B: Login.tsx + Register.tsx Border Colors
+
+### Files
+- `src/features/auth/pages/Login.tsx`
+- `src/features/auth/pages/Register.tsx`
+
+### Changes (both files)
+- `border-stone-100` → `border-cream-200`
+
+### Notes
+- Login card surface `bg-white` is acceptable (form inputs need white bg for contrast)
+- Register card surface `bg-white` is acceptable
+- Only border colors need changing
+
+---
+
+## P3-C: LandingPage rounded-full Token Usage
+
+### File
+`src/features/landing/LandingPage.tsx`
+
+### Changes
+- Line 72: `rounded-full` on primary CTA Button → `rounded-pill`
+- Line 124: `rounded-full` on outline Button → `rounded-pill`
+- Line 153: `rounded-full` on blog Button → `rounded-pill`
+- Line 177: `rounded-full` on blog Button → `rounded-pill`
+- Line 258: `rounded-full` on CTA Button → `rounded-pill`
+
+### Note
+The Button component itself uses `rounded-button` (999px pill) internally. Using `rounded-full` on the Button component level bypasses the token. Should use the `rounded-pill` token consistently.

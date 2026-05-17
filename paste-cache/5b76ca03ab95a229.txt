@@ -1,0 +1,65 @@
+tại sao chạy localhost để check FE mà lại gặp lỗi này 
+auth.api.ts:53  POST http://localhost:3000/api/auth/login 404 (Not Found)
+dispatchXhrRequest @ axios.js?v=4ba47bf4:1809
+xhr @ axios.js?v=4ba47bf4:1674
+dispatchRequest @ axios.js?v=4ba47bf4:2237
+Promise.then
+_request @ axios.js?v=4ba47bf4:2466
+request @ axios.js?v=4ba47bf4:2351
+httpMethod @ axios.js?v=4ba47bf4:2514
+wrap @ axios.js?v=4ba47bf4:8
+(anonymous) @ auth.api.ts:53
+fn @ @tanstack_react-query.js?v=4ba47bf4:2057
+run @ @tanstack_react-query.js?v=4ba47bf4:842
+start @ @tanstack_react-query.js?v=4ba47bf4:885
+execute @ @tanstack_react-query.js?v=4ba47bf4:2099
+await in execute
+mutate @ @tanstack_react-query.js?v=4ba47bf4:2451
+(anonymous) @ @tanstack_react-query.js?v=4ba47bf4:3680
+(anonymous) @ LoginPage.tsx:34
+(anonymous) @ chunk-7L3TA4FX.js?v=4ba47bf4:1804
+await in (anonymous)
+executeDispatch @ react-dom_client.js?v=4ba47bf4:13622
+runWithFiberInDEV @ react-dom_client.js?v=4ba47bf4:997
+processDispatchQueue @ react-dom_client.js?v=4ba47bf4:13658
+(anonymous) @ react-dom_client.js?v=4ba47bf4:14071
+batchedUpdates$1 @ react-dom_client.js?v=4ba47bf4:2626
+dispatchEventForPluginEventSystem @ react-dom_client.js?v=4ba47bf4:13763
+dispatchEvent @ react-dom_client.js?v=4ba47bf4:16784
+dispatchDiscreteEvent @ react-dom_client.js?v=4ba47bf4:16765
+<form>
+exports.jsxDEV @ react_jsx-dev-runtime.js?v=4ba47bf4:247
+(anonymous) @ LoginPage.tsx:74
+react_stack_bottom_frame @ react-dom_client.js?v=4ba47bf4:18509
+renderWithHooksAgain @ react-dom_client.js?v=4ba47bf4:5729
+renderWithHooks @ react-dom_client.js?v=4ba47bf4:5665
+updateFunctionComponent @ react-dom_client.js?v=4ba47bf4:7475
+beginWork @ react-dom_client.js?v=4ba47bf4:8525
+runWithFiberInDEV @ react-dom_client.js?v=4ba47bf4:997
+performUnitOfWork @ react-dom_client.js?v=4ba47bf4:12561
+workLoopConcurrentByScheduler @ react-dom_client.js?v=4ba47bf4:12557
+renderRootConcurrent @ react-dom_client.js?v=4ba47bf4:12539
+performWorkOnRoot @ react-dom_client.js?v=4ba47bf4:11766
+performWorkOnRootViaSchedulerTask @ react-dom_client.js?v=4ba47bf4:13505
+performWorkUntilDeadline @ react-dom_client.js?v=4ba47bf4:36
+<Login>
+exports.jsxDEV @ react_jsx-dev-runtime.js?v=4ba47bf4:247
+(anonymous) @ App.tsx:69
+react_stack_bottom_frame @ react-dom_client.js?v=4ba47bf4:18509
+renderWithHooksAgain @ react-dom_client.js?v=4ba47bf4:5729
+renderWithHooks @ react-dom_client.js?v=4ba47bf4:5665
+updateFunctionComponent @ react-dom_client.js?v=4ba47bf4:7475
+beginWork @ react-dom_client.js?v=4ba47bf4:8525
+runWithFiberInDEV @ react-dom_client.js?v=4ba47bf4:997
+performUnitOfWork @ react-dom_client.js?v=4ba47bf4:12561
+workLoopSync @ react-dom_client.js?v=4ba47bf4:12424
+renderRootSync @ react-dom_client.js?v=4ba47bf4:12408
+performWorkOnRoot @ react-dom_client.js?v=4ba47bf4:11766
+performWorkOnRootViaSchedulerTask @ react-dom_client.js?v=4ba47bf4:13505
+performWorkUntilDeadline @ react-dom_client.js?v=4ba47bf4:36
+<App>
+exports.jsxDEV @ react_jsx-dev-runtime.js?v=4ba47bf4:247
+(anonymous) @ main.tsx:31
+Promise.then
+(anonymous) @ main.tsx:26Understand this error
+auth.api.ts:53  POST http://localhost:3000/api/auth/login 404 (Not Found)

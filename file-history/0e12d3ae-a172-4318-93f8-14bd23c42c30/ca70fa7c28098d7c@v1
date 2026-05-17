@@ -1,0 +1,828 @@
+# System Architecture — Memoraize Frontend
+
+**Last Updated:** May 7, 2026  
+**Tech Stack:** React 19 + Vite 6 + Tailwind v4 + TanStack Query v5 + Zustand 5 + React Router v7
+
+---
+
+## 1. System Overview
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                      Memoraize Frontend                      │
+│                 (React 19 + Vite 6 + Tailwind v4)          │
+├─────────────────────────────────────────────────────────────┤
+│  Pages                                                      │
+│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────┐ │
+│  │   Host App  │  │  Guest App  │  │  Marketing Pages    │ │
+│  │ (Desktop)   │  │  (Mobile)   │  │  Landing/Blog       │ │
+│  └──────┬──────┘  └──────┬──────┘  └─────────────────────┘ │
+│         │                │                                  │
+│  ┌──────▼──────┐  ┌──────▼──────┐                          │
+│  │   Hooks     │  │   Hooks     │  ← Business Logic         │
+│  └──────┬──────┘  └──────┬──────┘                          │
+│         │                │                                  │
+│  ┌──────▼──────┐  ┌──────▼──────┐                          │
+│  │  Services   │  │  Services   │  ← API Communication       │
+│  └──────┬──────┘  └──────┬──────┘                          │
+└─────────┼────────────────┼──────────────────────────────────┘
+          │
+    ┌─────▼─────────────────┐
+    │  Axios + Mock Layer   │
+    │  (ENV.MOCK_FALLBACK)  │
+    └───────────────────────┘
+
+NOTE: Frontend-only — no backend, no API server, no database.
+      All API calls mocked via service short-circuits + axios-mock-adapter.
+      Deploy target: Vercel (static SPA)
+```
+
+---
+
+## 2. Component Architecture
+
+### 2.1 App Entry Point
+
+```mermaid
+graph TD
+    A[main.tsx] --> B[QueryClient]
+    A --> C[Mock Interceptor]
+    B --> D[QueryClientProvider]
+    D --> E[App Router]
+    E --> F[ProtectedRoute]
+    E --> G[PublicRoute]
+    F --> H[HostLayout]
+    G --> I[GuestPage]
+```
+
+### 2.2 Host App Architecture
+
+```mermaid
+graph TD
+    subgraph "Host Pages"
+        A[Dashboard] --> B[EventDetail]
+        B --> C[EventSetup]
+        B --> D[Moderation]
+        B --> E[Liveshow]
+        A --> F[EventNew]
+    end
+    
+    subgraph "Host Components"
+        H[HostLayout]
+        I[Sidebar]
+        J[EventCard]
+        K[LiveSlideshow]
+        L[CoverImagePicker]
+        M[MobilePreview]
+        N[AccountMenu]
+    end
+    
+    subgraph "Event Detail Tabs"
+        O[OverviewTab]
+        P[PhotosTab]
+        Q[GuestsTab]
+        R[ModerationTab]
+        S[SettingsTab]
+        T[LiveshowTab]
+    end
+    
+    A --> H
+    B --> H
+    C --> H
+    D --> H
+    E --> H
+    F --> H
+    
+    H --> I
+    H --> N
+    A --> J
+    E --> K
+    F --> L
+    B --> M
+    B --> O
+    B --> P
+    B --> Q
+    B --> R
+    B --> S
+    B --> T
+```
+
+### 2.3 Guest App Architecture
+
+```mermaid
+graph TD
+    A[EventPublicPage] --> B[QR Scanner / Link]
+    A --> C[GuestJoinScreen]
+    A --> D[OccasionSelector]
+    A --> E[GuestGalleryView]
+    A --> F[GuestUploadSheet]
+    
+    B --> C
+    C --> D
+    D --> E
+    E --> F
+    
+    F --> G[CoverImagePicker]
+    G --> H[FileInput with focal point]
+    G --> I[ProgressBar]
+    
+    E -.-> J[SSE Connection]
+    J -.-> K[New Media Event]
+    K -.-> E
+```
+
+**Key Components:**
+- `GuestJoinScreen.tsx` - Full-bleed redesign for mobile
+- `CoverImagePicker` - Landing/background tabs with focal point selection
+- `GuestGalleryView.tsx` - Masonry grid with real-time updates
+- `FloatingUploadButton.tsx` - Persistent upload CTA
+- `AccountMenu.tsx` - User dropdown (navbar/sidebar variants)
+
+---
+
+## 3. Mock API Architecture
+
+> **Frontend-only — no backend, no API server, no database.** All API calls mocked via service short-circuits + axios-mock-adapter.
+
+### 3.1 REST API Endpoints (Mocked)
+
+All endpoints centralized in `src/services/api/endpoints.ts`:
+
+| Method | Endpoint | Description | Status |
+|--------|----------|-------------|--------|
+| POST | `/api/auth/login` | User login | Mocked |
+| POST | `/api/auth/register` | User registration | Mocked |
+| POST | `/api/auth/logout` | User logout | Mocked |
+| POST | `/api/auth/refresh` | Refresh JWT token | Mocked |
+| POST | `/api/auth/change-password` | Change password (email users only) | Mocked |
+| GET | `/api/events` | List user events | Mocked |
+| POST | `/api/events` | Create new event | Mocked |
+| GET | `/api/events/:id` | Get event details | Mocked |
+| PUT | `/api/events/:id` | Update event | Mocked |
+| DELETE | `/api/events/:id` | Delete event | Mocked |
+| GET | `/api/events/:id/permissions` | Get event permissions | Mocked |
+| GET | `/api/events/:id/stats` | Get event statistics | Mocked |
+| GET | `/api/events/:id/qr` | Generate QR code | Mocked |
+| GET | `/api/events/:id/export` | Start export job | Mocked |
+| GET | `/api/exports/:jobId/status` | Check export status | Mocked |
+| GET | `/api/events/:eventId/media/:mediaId/identity` | Get media identity info | Mocked |
+| GET | `/api/events/:eventId/media` | List event media | Mocked |
+| DELETE | `/api/media/:mediaId` | Delete media | Mocked |
+| POST | `/api/media/:mediaId/approve` | Approve media | Mocked |
+| POST | `/api/media/:mediaId/reject` | Reject media | Mocked |
+| GET | `/api/occasions/:occasionId/media` | List occasion media | Mocked |
+| POST | `/api/occasions/:occasionId/upload/presign` | Get presigned URL | Mocked |
+| POST | `/api/occasions/:occasionId/upload/confirm` | Confirm upload complete | Mocked |
+| GET | `/api/e/:code` | Get event by short code | Mocked |
+| GET | `/api/e/:eventId/liveshow/media/stream` | SSE for realtime media updates | Mocked |
+
+### 3.2 Mock Implementation
+
+**Dual-layer approach:**
+
+1. **Service-layer short-circuits** — Auth/event services return mock data directly when `ENV.MOCK_FALLBACK=true`
+2. **Axios-mock-adapter** — Catch-all for any calls that reach HTTP layer
+
+### 3.3 Mock Real-Time (simulated)
+
+```typescript
+// Mock SSE — simulated in useLiveEventMedia.ts when MOCK_FALLBACK=true
+// No real SSE connection — uses setInterval to emit mock events
+
+const mockInterval = setInterval(() => {
+  // Emit mock media.added events
+  setMedia(prev => [generateMockMedia(), ...prev]);
+}, 5000);
+
+// Handle incoming messages (simulated)
+const handleMessage = (data: MockMediaEvent) => {
+  if (data.type === 'media.added') {
+    // New media: data.media contains { id, r2_url, display_name, caption, ... }
+    setMedia(prev => [data.media, ...prev]);
+  }
+};
+
+// Hook implementation: src/hooks/api/useLiveEventMedia.ts
+// Uses mock data when ENV.MOCK_FALLBACK=true
+```
+
+### 3.4 Mock Upload (simulated)
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant MockAPI
+    participant MockR2
+
+    Client->>MockAPI: POST /api/occasions/:occasionId/upload/presign
+    MockAPI-->>Client: Mock { url, fields, media_id }
+
+    Note over Client: Upload simulation - progress tracking only
+    Client->>MockAPI: POST /api/occasions/:occasionId/upload/confirm
+    MockAPI-->>Client: Mock Media linked
+```
+
+**Note:** No real R2 upload — uploads are simulated with mock progress.
+
+---
+
+## 4. Data Models
+
+### 4.1 Event
+
+```typescript
+interface Event {
+  id: string;
+  title: string;
+  subtitle: string | null;
+  slug: string;
+  event_type: 'wedding' | 'conference' | 'yearbook' | 'birthday' | 'custom';
+  template_id?: string;
+  status: 'draft' | 'active' | 'closed' | 'archived';
+  cover_image_url: string | null;
+  primary_color: string;
+  starts_at: string | null;
+  ends_at: string | null;
+  location: string | null;
+  is_public: boolean;
+  settings: EventSettings;
+  media_count?: number;
+  qr_short_code?: string;
+  qr_code_url?: string;
+  subscription?: { plan_name: PlanType; expires_at: string | null };
+}
+```
+
+### 4.2 EventSettings
+
+```typescript
+interface EventSettings {
+  allow_guest_view_all: boolean;
+  auto_select_current_occasion: boolean;
+  show_uploader_name: boolean;
+  moderation_enabled: boolean;
+  close_upload_at: string | null;
+  is_anonymous_enabled?: boolean;
+  is_auto_thank_you_enabled?: boolean;
+  thank_you_message?: string;
+  liveshow_speed?: number;
+  show_qr_on_liveshow?: boolean;
+  hide_side_images_on_liveshow?: boolean;
+  is_ticker_enabled?: boolean;
+  ticker_texts?: string[];
+  liveshow_style?: 'bento' | 'polaroid' | 'mosaic' | 'waterfall' | 'split';
+  album_background_url?: string | null;
+  album_backgrounds?: string[];
+  is_locked?: boolean;
+}
+```
+
+### 4.3 Media
+
+```typescript
+interface Media {
+  id: string;
+  occasion_id: string;
+  event_id: string;
+  r2_url: string;
+  thumbnail_url: string | null;
+  mime_type: string;
+  file_size_bytes: number;
+  width?: number;
+  height?: number;
+  duration_seconds?: number;
+  moderation_status: 'pending' | 'approved' | 'rejected';
+  is_anonymous: boolean;
+  display_name: string | null;
+  caption?: string;
+  uploaded_at: string;
+  field_values: any[];
+}
+```
+
+### 4.4 Occasion
+
+```typescript
+interface Occasion {
+  id: string;
+  event_id: string;
+  title: string;
+  description?: string;
+  icon: string;           // Lucide icon name
+  sort_order: number;
+  status: 'upcoming' | 'active' | 'past' | 'hidden';
+  starts_at: string | null;
+  ends_at: string | null;
+  location: string | null;
+  allow_upload: boolean;
+  allow_anonymous: boolean;
+  media_count: number;
+  fields: OccasionField[];
+}
+
+interface OccasionField {
+  id: string;
+  field_key: string;
+  label: string;
+  field_type: 'text' | 'textarea' | 'select' | 'multi_select' | 'number';
+  options?: string[];
+  is_required: boolean;
+  is_system?: boolean;
+  placeholder?: string;
+  sort_order?: number;
+}
+```
+
+---
+
+## 5. Authentication Flow (Mocked)
+
+> **Note:** Authentication is simulated in mock mode — no real backend auth exists.
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant Frontend
+    participant MockAPI
+
+    User->>Frontend: Login (email, password)
+    Frontend->>MockAPI: POST /auth/login (mocked)
+    MockAPI-->>Frontend: Mock { user, access_token, refresh_token }
+
+    Frontend->>Frontend: store.setAuth(user, tokens)
+    Frontend->>Frontend: Navigate to dashboard
+
+    Note over Frontend: Mock token storage — no real JWT validation
+
+    MockAPI-->>Frontend: 401 (mocked)
+    Frontend->>MockAPI: POST /auth/refresh (mocked)
+    MockAPI-->>Frontend: Mock { access_token }
+```
+
+### Guest Session Flow (No Auth — Mocked)
+
+```mermaid
+sequenceDiagram
+    participant Guest
+    participant Browser
+    participant MockBackend
+
+    Guest->>Browser: Scan QR / Open link
+    Browser->>MockBackend: GET /e/:code (mocked)
+    MockBackend-->>Browser: Mock event public data
+
+    Browser->>Browser: Generate session_id if not exists
+    Browser->>Browser: localStorage.setItem('memoraize_guest_sid', session_id)
+
+    Guest->>Browser: Enter name
+    Browser->>MockBackend: POST /upload (with X-Session-ID header, mocked)
+    MockBackend-->>Browser: Mock upload confirmed
+```
+
+### Google OAuth Flow (Disabled in Mock Mode)
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant Frontend
+    participant Google
+
+    User->>Frontend: Click "Continue with Google"
+    Frontend-->>User: Alert: "OAuth disabled in mock mode"
+
+    Note over Frontend: OAuth button shows alert — no redirect
+    Note over Frontend: Pages: LoginPage.tsx, OAuthCallbackPage.tsx (unused)
+```
+
+**OAuth-Aware Password Change:**
+- Email users: AccountMenu shows "Change Password" option
+- OAuth users (Google, Facebook): AccountMenu hides "Change Password" option
+- ChangePasswordModal only available for email users
+
+---
+
+## 6. External Services (Mocked/Simulated)
+
+### 6.1 QR Code Generation (Mocked)
+
+QR codes are simulated:
+- Endpoint: `GET /api/events/:id/qr` (mocked)
+- Returns: mock `qr_code_url` using `window.location.origin`
+- No real QR generation service
+
+### 6.2 Cloudflare R2 Storage (Simulated)
+
+No real uploads:
+- Presigned URLs are mocked
+- Upload simulation with progress tracking only
+- No server-side file handling
+- No real R2 storage
+
+### 6.3 Payment Providers (Not Implemented)
+
+For Vietnamese market (not implemented in mock mode):
+- MoMo e-wallet (not available)
+- VNPay gateway (not available)
+
+**Implementation:** Payment UI exists in `features/payment/pages/` but is non-functional in mock mode:
+- PlanCard, PricingStep, PaymentStep, ConfirmationStep, SuccessStep
+- Payment buttons show alerts in mock mode
+
+---
+
+## 7. State Management Architecture
+
+### 7.1 React Query (Server State)
+
+```typescript
+// Query: Read data
+const { data: events, isLoading } = useQuery({
+  queryKey: ['events'],
+  queryFn: () => eventService.listEvents(),
+  staleTime: 5 * 60 * 1000, // 5 min
+});
+
+// Mutation: Write data
+const { mutate: deleteEvent } = useMutation({
+  mutationFn: (eventId: string) => eventService.deleteEvent(eventId),
+  onSuccess: () => {
+    queryClient.invalidateQueries(['events']);
+  },
+});
+```
+
+### 7.2 Zustand (Client State)
+
+```typescript
+// Auth Store
+export const useAuthStore = create<AuthState>()(
+  persist(
+    (set) => ({
+      user: null,
+      accessToken: null,
+      refreshToken: null,
+      isAuthenticated: false,
+      setAuth: (user, accessToken, refreshToken) =>
+        set({ user, accessToken, refreshToken, isAuthenticated: true }),
+      logout: () =>
+        set({ user: null, accessToken: null, refreshToken: null, isAuthenticated: false }),
+    }),
+    { name: 'auth-storage' }
+  )
+);
+```
+
+### 7.3 Cache Key Strategy
+
+```typescript
+// Predictable cache keys
+['events']                         // All events
+['events', { status: 'active' }]  // Filtered
+['event', eventId]                 // Single event
+['event', eventId, 'media']        // Event media
+['event', eventId, 'permissions']  // Event permissions
+
+// Invalidation
+queryClient.invalidateQueries(['event', eventId]); // All sub-queries
+```
+
+---
+
+## 8. Feature Gating Architecture
+
+### 8.1 Three Tiers
+
+```mermaid
+graph TD
+    A[Access Control Tiers]
+    
+    A --> B[Tier 1: Route Level]
+    B --> B1[AuthGuard]
+    B1 --> B2[ProtectedRoute]
+    
+    A --> C[Tier 2: Feature Level]
+    C --> C1[FeatureSlot Component]
+    C1 --> C2[Checks permissions]
+    
+    A --> D[Tier 3: Component Level]
+    D --> D1[Imperative Check]
+    D1 --> D2[featureService.can()]
+```
+
+### 8.2 FeatureSlot Implementation
+
+```typescript
+interface FeatureSlotProps {
+  feature: string;
+  eventId?: string;
+  children: React.ReactNode;
+  fallback?: React.ReactNode;
+}
+
+export const FeatureSlot: React.FC<FeatureSlotProps> = ({
+  feature,
+  children,
+  fallback = null,
+}) => {
+  const user = useAuthStore((s) => s.user);
+  const userPlan: PlanType = user?.plan ?? 'free';
+  
+  const enabled = featureService.isFeatureEnabled(feature, userPlan);
+
+  if (!enabled) {
+    return <>{fallback}</>;
+  }
+
+  return <>{children}</>;
+};
+```
+
+### 8.3 Feature Matrix
+
+```typescript
+// src/services/featureService.ts
+export const FEATURES = {
+  ANONYMOUS_MESSAGING: 'anonymous_messaging',
+  LIVESHOW_CUSTOM_TICKER: 'liveshow_custom_ticker',
+  ZIP_DOWNLOAD: 'zip_download',
+  MODERATION: 'moderation',
+  CUSTOM_BRANDING: 'custom_branding',
+  UNLIMITED_OCCASIONS: 'unlimited_occasions',
+} as const;
+
+featureService.isFeatureEnabled(featureId, userPlan); // true/false
+```
+
+| Feature | Free | Event | Business |
+|---------|------|-------|----------|
+| `anonymous_messaging` | No | Yes | Yes |
+| `liveshow_custom_ticker` | No | Yes | Yes |
+| `zip_download` | No | Yes | Yes |
+| `moderation` | No | No | Yes |
+| `custom_branding` | No | No | Yes |
+| `unlimited_occasions` | No | Yes | Yes |
+| `cover_image_picker` | No | Yes | Yes |
+
+---
+
+## 9. Cover Image Picker Architecture
+
+### 9.1 Feature Overview
+
+The Cover Image Picker allows hosts to select images for event landing and slideshow backgrounds. It supports:
+- **Landing tab**: Images shown on guest join screen
+- **Background tab**: Images used as liveshow background
+- **Focal point selection**: Allows precise positioning of images in different aspect ratios
+
+### 9.2 Component Structure
+
+```
+features/events/components/cover-image-picker/
+├── cover-image-picker.tsx      # Main picker modal
+├── cover-tab-landing.tsx       # Landing image tab
+├── cover-tab-background.tsx    # Background image tab
+└── cover-preset-grid.tsx       # Preset image grid
+```
+
+### 9.3 Integration Points
+
+| Component | File | Purpose |
+|-----------|------|---------|
+| EventNewPage | `pages/host/EventNewPage.tsx` | Event creation wizard |
+| SettingsTabContent | `components/event-detail/SettingsTabContent.tsx` | Event settings |
+| EventDetailHeader | `components/event-detail/EventDetailHeader.tsx` | Cover image display |
+
+### 9.4 Data Flow
+
+```mermaid
+sequenceDiagram
+    Host->>+CoverImagePicker: Open picker
+    CoverImagePicker->>+CoverTabLanding: Render landing options
+    Host->>+CoverImagePicker: Select image
+    CoverImagePicker->>+CoverImagePicker: Update focal point
+    CoverImagePicker-->>-Host: Return { url, focalPoint }
+    Host->>+EventNewPage: Apply to event
+```
+
+---
+
+## 10. Error Handling
+
+### 10.1 Error Types
+
+| Error | HTTP | Handling |
+|-------|------|----------|
+| Unauthorized | 401 | Refresh token, retry, or logout |
+| Forbidden | 403 | Show access denied or upsell modal |
+| Validation | 422 | Show field-level errors |
+| Rate Limited | 429 | Show retry after delay toast |
+| Server Error | 500 | Show generic error with retry |
+| Network | N/A | Show offline banner |
+
+### 10.2 HTTP Client Interceptor
+
+```typescript
+// Request: Add auth token
+apiClient.interceptors.request.use((config) => {
+  const { accessToken } = useAuthStore.getState();
+  if (accessToken) {
+    config.headers.Authorization = `Bearer ${accessToken}`;
+  }
+  return config;
+});
+
+// Response: Handle 401 with refresh queue
+let isRefreshing = false;
+let pendingQueue: Array<{ resolve: (t: string) => void; reject: (e: unknown) => void }> = [];
+
+apiClient.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    if (error.response?.status === 401 && !original._retry) {
+      // Refresh token and retry
+    }
+    return Promise.reject(error);
+  }
+);
+```
+
+### 10.3 Error Boundary Pattern
+
+```typescript
+// Error boundary wraps pages and handles uncaught errors gracefully
+<ErrorBoundary fallback={<ErrorPage />}>
+  <Page />
+</ErrorBoundary>
+
+// Catches React rendering errors, prevents white-screen crashes
+// Logs to Sentry (future), shows user-friendly error UI
+```
+
+---
+
+## 11. Performance Architecture
+
+### 11.1 Code Splitting
+
+```typescript
+// Lazy load all pages
+const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const EventDetailPage = lazy(() => import('./pages/EventDetailPage'));
+
+// Wrap with Suspense
+<Suspense fallback={<PageSkeleton />}>
+  <DashboardPage />
+</Suspense>
+```
+
+### 11.2 Query Stale Times
+
+| Query | Stale Time | Use Case |
+|-------|------------|----------|
+| Events | 5 min | Dashboard list |
+| Media | 30 sec | Gallery grid |
+| Permissions | 10 min | Feature gating |
+| Stats | 1 min | Live counters |
+
+### 11.3 Image Optimization
+
+```typescript
+// Thumbnails: 300x300 WebP
+<img
+  src={media.thumbnail_url}
+  width={300}
+  height={300}
+  loading="lazy"
+/>
+
+// Cover images: 1200x675 lazy-loaded
+<img
+  src={event.cover_image_url}
+  width={1200}
+  height={675}
+  loading="lazy"
+/>
+```
+
+---
+
+## 12. Security Architecture
+
+### 12.1 Authentication
+- JWT access tokens (short-lived)
+- Refresh tokens (long-lived, stored in httpOnly cookie)
+- Token refresh on 401 with request queue
+
+### 12.2 Guest Sessions
+- UUID session ID generated client-side
+- Stored in localStorage
+- Sent via `X-Session-ID` header
+- No authentication required
+
+### 12.3 CORS
+- Configured for frontend origin only
+- Credentials included in requests
+- Preflight handling for complex requests
+
+---
+
+## 13. Deployment & Mock Mode Configuration
+
+**Status:** Frontend-only deployment (no backend)
+
+### 13.1 Vercel Configuration
+
+```json
+{
+  "rewrites": [
+    { "source": "/(.*)", "destination": "/index.html" }
+  ],
+  "headers": [
+    { "source": "/favicon.ico", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] }
+  ]
+}
+```
+
+This enables SPA routing for guest routes (`/e/:code`).
+
+### 13.2 Mock Mode Configuration
+
+```typescript
+// src/config/env.ts
+export const ENV = {
+  USE_MOCK: import.meta.env.VITE_USE_MOCK === 'true',
+  API_BASE_URL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000',
+  MOCK_FALLBACK: true,  // Always on (no backend exists)
+};
+```
+
+### 13.3 Mock Mode Activation Flow
+
+```mermaid
+sequenceDiagram
+    participant main.tsx
+    participant env.ts
+    participant services/
+    participant interceptor.ts
+
+    main.tsx->>env.ts: Check ENV.MOCK_FALLBACK
+    env.ts-->>main.tsx: true
+    main.tsx->>interceptor.ts: startMock()
+    interceptor.ts->>interceptor.ts: new AxiosMockAdapter(apiClient)
+    
+    Note over services: Service-layer short-circuits:
+    services->>services: authApi.login() → mock user
+    services->>services: eventApi.getMyEvents() → mockEvents
+```
+
+### 13.4 Local Dev: Switching Between Mock and Real Backend
+
+```bash
+# Development with mock (default)
+npm run dev
+# Uses ENV.MOCK_FALLBACK=true
+
+# Development with real backend
+VITE_MOCK_FALLBACK=false npm run dev
+# Requires backend running at VITE_API_BASE_URL
+```
+
+---
+
+## 14. Monitoring & Analytics
+
+### 14.1 Client-Side Telemetry
+
+**Status:** Evaluating
+
+| Tool | Purpose | Status |
+|------|---------|--------|
+| Sentry | Error tracking | Planned |
+| Mixpanel | Product analytics | Planned |
+| Google Analytics 4 | Traffic analytics | Planned |
+
+**Decision:** Single provider preferred. Sentry for errors, GA4 for traffic initially.
+
+### 14.2 Key Metrics
+- Page load time
+- Upload success rate
+- SSE connection stability
+- Feature adoption rates
+
+---
+
+## 15. Offline Guest Upload
+
+**Status:** Not implemented (Phase 5 enhancement)
+
+**Design Decision:**
+- Queue uploads in IndexedDB if offline
+- Sync on reconnection with retry logic
+- Visual indicator of queued uploads
+
+**Implementation would use:**
+- Service Worker for offline detection
+- IndexedDB for queue storage
+- Background Sync API for retry
+
+**Note:** This is a post-launch enhancement. Core upload flow works online only.

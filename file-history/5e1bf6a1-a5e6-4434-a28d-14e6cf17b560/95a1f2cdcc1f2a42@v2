@@ -1,0 +1,9 @@
+# Personal Rules
+
+- Prefer minimal diffs.
+- Avoid rewriting unrelated code.
+- Do not scan the whole repository unless needed.
+- Prefer reading only relevant files.
+- Keep responses concise.
+- Avoid unnecessary dependency installation.
+- Run only relevant tests.

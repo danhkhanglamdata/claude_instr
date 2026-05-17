@@ -1,0 +1,224 @@
+# Phase 03 — Auth API (JWT + Refresh)
+
+## Context Links
+- Plan overview: [plan.md](./plan.md)
+- Depends on: Phase 01 (project setup), Phase 02 (users + refresh_tokens tables)
+
+## Overview
+- **Priority:** P1
+- **Status:** pending
+- **Effort:** 5h
+- **Description:** JWT access token (15min) + refresh token (7d, hashed in DB), Spring Security 6 filter chain, login/register/logout/refresh endpoints.
+
+## Key Insights
+- **Spring Security 6** — fully lambda DSL, no `WebSecurityConfigurerAdapter`.
+- **JWT library:** `io.jsonwebtoken:jjwt-api:0.12.x` (jackson + impl). Avoid `nimbus-jose-jwt` overkill.
+- Refresh token strategy: opaque UUID stored as **SHA-256 hash** in DB, raw value sent to client only once. Refresh = look up hash → issue new access + rotate refresh.
+- Refresh delivery: **httpOnly cookie** (`SameSite=Strict`, `Secure` in prod) — prevents XSS theft. Access token in JSON body for in-memory client storage.
+- Stateless server — no session, no CSRF (cookie scoped to refresh endpoint only with `Path=/api/auth/refresh`).
+- `BCryptPasswordEncoder` strength 12.
+- Filter order: `RequestIdFilter` → `JwtAuthFilter` → Spring Security defaults.
+
+## Requirements
+
+### Functional
+- **POST /api/auth/register** — body `{email, password, displayName}` → 201 `{user, access_token, refresh_token}` + cookie
+- **POST /api/auth/login** — body `{email, password}` → 200 `{user, access_token, refresh_token}` + cookie
+- **POST /api/auth/logout** — Bearer required → 204, revokes refresh token (cookie cleared)
+- **POST /api/auth/refresh** — reads refresh from cookie OR `{refresh_token}` body → 200 `{access_token, refresh_token}` (rotation), or 401 if expired/revoked
+- Unique email enforced (return 409 on collision)
+- Failed login returns 401 (not 404) — no user enumeration
+
+### Non-Functional
+- bcrypt 12 (~250ms per hash on modern CPU — acceptable)
+- JWT signing HS256 with 256-bit secret
+- Refresh rotation on every use (steal-once detection: if old refresh used after rotation, revoke entire user chain)
+
+## Architecture
+
+### Auth flow
+
+```
+Client                       Backend
+  │ POST /api/auth/login     │
+  │─────────────────────────▶│
+  │                          │ 1. Validate email/password
+  │                          │ 2. Issue JWT (15min)
+  │                          │ 3. Generate UUID refresh, hash, store
+  │ {access, refresh} +cookie│
+  │◀─────────────────────────│
+  │                          │
+  │ Authorization: Bearer    │
+  │─────────────────────────▶│
+  │                          │ JwtAuthFilter validates → SecurityContext
+  │                          │
+  │ POST /api/auth/refresh   │
+  │ Cookie: refresh=...      │
+  │─────────────────────────▶│
+  │                          │ 1. Hash cookie value, lookup
+  │                          │ 2. Check expires_at, revoked_at
+  │                          │ 3. Revoke old, issue new pair
+  │ {access, refresh} +cookie│
+  │◀─────────────────────────│
+```
+
+### Security filter chain
+
+```java
+http
+  .csrf(c -> c.disable())  // stateless JWT
+  .cors(c -> c.configurationSource(corsSource))
+  .sessionManagement(s -> s.sessionCreationPolicy(STATELESS))
+  .authorizeHttpRequests(a -> a
+    .requestMatchers("/api/auth/**", "/api/e/**",
+                     "/api/occasions/*/upload/**",
+                     "/actuator/health").permitAll()
+    .requestMatchers("/api/**").authenticated()
+    .anyRequest().permitAll()
+  )
+  .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)
+  .exceptionHandling(e -> e
+    .authenticationEntryPoint(jsonAuthEntryPoint)  // 401 JSON
+    .accessDeniedHandler(jsonAccessDeniedHandler)  // 403 JSON
+  );
+```
+
+## Related Code Files
+
+### To Create
+- `backend/src/main/java/com/memoraize/auth/entity/User.java` — `@Entity`, fields per V001
+- `backend/src/main/java/com/memoraize/auth/entity/RefreshToken.java`
+- `backend/src/main/java/com/memoraize/auth/entity/PlanType.java` — enum FREE/EVENT/BUSINESS with `@JsonValue`
+- `backend/src/main/java/com/memoraize/auth/repository/UserRepository.java`
+- `backend/src/main/java/com/memoraize/auth/repository/RefreshTokenRepository.java`
+- `backend/src/main/java/com/memoraize/auth/dto/LoginRequest.java`
+- `backend/src/main/java/com/memoraize/auth/dto/RegisterRequest.java`
+- `backend/src/main/java/com/memoraize/auth/dto/AuthResponse.java`
+- `backend/src/main/java/com/memoraize/auth/dto/UserDto.java`
+- `backend/src/main/java/com/memoraize/auth/mapper/UserMapper.java` — MapStruct
+- `backend/src/main/java/com/memoraize/auth/AuthController.java`
+- `backend/src/main/java/com/memoraize/auth/AuthService.java`
+- `backend/src/main/java/com/memoraize/auth/JwtService.java` — sign/verify, extract claims
+- `backend/src/main/java/com/memoraize/auth/RefreshTokenService.java` — issue, rotate, revoke
+- `backend/src/main/java/com/memoraize/auth/security/JwtAuthFilter.java` — `OncePerRequestFilter`
+- `backend/src/main/java/com/memoraize/auth/security/AuthenticatedUser.java` — record holding `id, email, plan`, set as `Authentication.getPrincipal()`
+- `backend/src/main/java/com/memoraize/auth/security/CurrentUser.java` — `@AuthenticationPrincipal` shortcut annotation
+- `backend/src/main/java/com/memoraize/auth/security/JsonAuthEntryPoint.java` — 401 response writer
+- `backend/src/main/java/com/memoraize/auth/security/JsonAccessDeniedHandler.java` — 403 response writer
+- `backend/src/main/java/com/memoraize/config/SecurityConfig.java` — `@EnableWebSecurity`, filter chain bean
+- `backend/src/main/java/com/memoraize/config/PasswordConfig.java` — `BCryptPasswordEncoder` bean
+
+### Tests
+- `backend/src/test/java/com/memoraize/auth/AuthServiceTest.java`
+- `backend/src/test/java/com/memoraize/auth/JwtServiceTest.java`
+- `backend/src/test/java/com/memoraize/auth/AuthControllerIT.java` (integration with Testcontainers)
+
+## Implementation Steps
+
+1. **Entities** — `User`, `RefreshToken`, `PlanType` enum. Use `@CreationTimestamp` / `@UpdateTimestamp`.
+2. **Repositories** — `findByEmail`, `existsByEmail`, `findByTokenHash`, `revokeAllByUserId`.
+3. **DTOs** — Use Java records with Jakarta Validation.
+   ```java
+   public record LoginRequest(@Email String email, @NotBlank String password) {}
+   public record RegisterRequest(@Email String email, @Size(min=8,max=128) String password,
+                                  @NotBlank @Size(max=120) String displayName) {}
+   public record AuthResponse(UserDto user, String accessToken, String refreshToken) {}
+   ```
+4. **JwtService** — methods:
+   ```java
+   String issueAccess(User user);                    // 15min, claims: sub=id, email, plan
+   AuthenticatedUser parse(String token);            // verify, throw on invalid
+   ```
+   Use `Keys.hmacShaKeyFor(secret.getBytes())`. Cache parser. Handle `ExpiredJwtException`, `MalformedJwtException`, `SignatureException` → throw `UnauthorizedException`.
+5. **RefreshTokenService**:
+   ```java
+   String issue(User user, HttpServletRequest req);  // generate UUID, store hash, return raw
+   User rotate(String rawToken, HttpServletRequest req); // verify, revoke, return user
+   void revoke(String rawToken);
+   void revokeAllForUser(UUID userId);  // for "logout all" feature later
+   ```
+   Hash via `MessageDigest SHA-256` + hex encode. Store user_agent + IP for audit.
+6. **AuthService** — orchestrates:
+   ```java
+   AuthResponse register(RegisterRequest, HttpServletRequest);
+   AuthResponse login(LoginRequest, HttpServletRequest);
+   void logout(String refreshToken);
+   AuthResponse refresh(String refreshToken, HttpServletRequest);
+   ```
+7. **AuthController** — thin, sets refresh cookie on response, returns body without sensitive fields. Cookie:
+   ```java
+   ResponseCookie.from("refresh_token", raw)
+     .httpOnly(true).secure(prodOnly).sameSite("Strict")
+     .path("/api/auth").maxAge(Duration.ofDays(7)).build();
+   ```
+8. **JwtAuthFilter** — extract `Authorization: Bearer <token>`, parse, set `SecurityContextHolder.getContext().setAuthentication(...)`. Skip if no header (let other matchers decide).
+9. **SecurityConfig** — filter chain bean as shown in Architecture section.
+10. **GlobalExceptionHandler** — add handlers for `BadCredentialsException`, `UnauthorizedException` → 401 JSON.
+11. **Tests:**
+    - Unit: `JwtServiceTest` (issue + parse round-trip, expired throws, tampered throws)
+    - Unit: `AuthServiceTest` (register dup email → 409, login wrong password → 401, refresh rotation invalidates old)
+    - IT: `AuthControllerIT` with `@SpringBootTest` + Testcontainers Postgres — full login flow, then call protected endpoint with token
+
+## Todo List
+- [ ] Create User entity + PlanType enum
+- [ ] Create RefreshToken entity
+- [ ] Create UserRepository, RefreshTokenRepository
+- [ ] Create DTOs (LoginRequest, RegisterRequest, AuthResponse, UserDto)
+- [ ] Create UserMapper (MapStruct)
+- [ ] Create JwtService + JwtServiceTest
+- [ ] Create RefreshTokenService
+- [ ] Create AuthService + AuthServiceTest
+- [ ] Create AuthController
+- [ ] Create JwtAuthFilter, AuthenticatedUser principal, JsonAuthEntryPoint, JsonAccessDeniedHandler
+- [ ] Create SecurityConfig with filter chain
+- [ ] Create PasswordConfig (BCrypt bean)
+- [ ] Wire CorsConfig into security
+- [ ] Write AuthControllerIT (full flow)
+- [ ] `mvn test` passes
+
+## Success Criteria
+- `POST /api/auth/register` with valid body returns 201 + token pair
+- Duplicate email returns 409
+- `POST /api/auth/login` with wrong password returns 401 (not 404)
+- `POST /api/auth/refresh` after rotation: old refresh returns 401
+- Calling `GET /api/events` with no token returns 401 JSON
+- Calling `GET /api/events` with valid token returns 200 (empty list — Phase 04 not done yet means stub)
+- Logout clears cookie + revokes DB row
+- All auth tests pass
+
+## Risk Assessment
+
+| Risk | Likelihood | Impact | Mitigation |
+|------|-----------|--------|-----------|
+| JWT secret leak | L | H | Env var only; rotate via `JWT_KEY_VERSION` claim — old tokens rejected on bump |
+| Refresh token theft via XSS | M | H | httpOnly cookie + SameSite=Strict; rotation detects reuse |
+| bcrypt timing attack on email enum | L | M | Always run bcrypt even on missing user (constant time) |
+| Clock skew rejects valid JWT | L | M | Allow 30s leeway in jjwt parser |
+| Filter chain order wrong | M | H | Explicit `addFilterBefore`; integration test asserts |
+| Login brute force | M | M | Phase 08: nginx rate limit `/api/auth/login` 10/min/IP |
+
+## Security Considerations
+- Never log raw tokens or password
+- Password min length 8 (Zod also enforces frontend); document password policy
+- bcrypt strength 12; revisit if hardware advances
+- Refresh tokens stored as **SHA-256 hash** — never raw
+- `revoked_at` set on logout AND rotation
+- CORS allowlist via env (`CORS_ORIGINS`)
+- 401 entry point returns `{success:false, error:{code:"UNAUTHENTICATED", message:"…"}}` JSON
+
+## Test Matrix
+
+| Test | Type | Verifies |
+|------|------|---------|
+| `JwtServiceTest.roundTrip` | unit | sign + parse returns same claims |
+| `JwtServiceTest.expired` | unit | throws Unauthorized |
+| `JwtServiceTest.tampered` | unit | signature mismatch throws |
+| `AuthServiceTest.registerDuplicate` | unit (mocked repo) | throws Conflict |
+| `AuthServiceTest.loginWrongPassword` | unit | throws Unauthorized |
+| `AuthServiceTest.refreshRotation` | unit | old refresh revoked after use |
+| `AuthControllerIT.fullFlow` | integration | register → login → call protected → refresh → logout |
+| `AuthControllerIT.cookieFlags` | integration | refresh cookie has HttpOnly + SameSite |
+
+## Next Steps
+- Phase 04: Event API uses `@CurrentUser AuthenticatedUser principal` from this phase
+- Phase 06: Guest session has no JWT but uses `X-Session-ID` — separate filter

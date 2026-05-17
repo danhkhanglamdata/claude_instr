@@ -1,0 +1,110 @@
+/// <reference types="vite/client" />
+
+/**
+ * useLiveEventMedia — SSE-based real-time media subscription for Liveshow.
+ *
+ * Architecture: UI layer doesn't know data source — mock or real SSE.
+ * This hook handles both:
+ *   1. Real SSE connection to /api/e/:eventId/liveshow/media/stream
+ *   2. Dev fallback: mockMedia from services/mock/media
+ */
+
+import { useState, useEffect, useRef } from 'react';
+import { mockMedia } from '../../services/mock/media';
+
+export interface LiveMediaItem {
+  id: string;
+  type: 'image' | 'video' | 'text';
+  url: string;
+  author: string;
+  timestamp: Date;
+}
+
+interface UseLiveEventMediaOptions {
+  /** Set to true to force mock data (dev mode) */
+  mockMode?: boolean;
+}
+
+export function useLiveEventMedia(
+  eventId: string | undefined,
+  { mockMode = false }: UseLiveEventMediaOptions = {}
+) {
+  const [media, setMedia] = useState<LiveMediaItem[]>([]);
+  const [isConnected, setIsConnected] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+  const esRef = useRef<EventSource | null>(null);
+
+  useEffect(() => {
+    if (!eventId) {
+      setMedia([]);
+      return;
+    }
+
+    // Dev/mock mode: use mockMedia directly
+    if (mockMode || import.meta.env.DEV) {
+      setMedia(
+        mockMedia.slice(0, 12).map((m) => ({
+          id: m.id,
+          type: m.mime_type === 'text/plain' ? 'text' : m.mime_type.startsWith('video/') ? 'video' : 'image',
+          url: m.r2_url,
+          author: m.display_name || 'Khách mời',
+          timestamp: new Date(m.uploaded_at),
+        }))
+      );
+      setIsConnected(false); // mock doesn't count as "connected"
+      return;
+    }
+
+    // Real SSE connection — uses same origin/protocol as the page (http or https)
+    const url = `${window.location.origin}/api/e/${eventId}/liveshow/media/stream`;
+    const es = new EventSource(url);
+    esRef.current = es;
+
+    es.onopen = () => {
+      setIsConnected(true);
+      setError(null);
+    };
+
+    es.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        if (data.type === 'media.added' && data.media) {
+          setMedia((prev) => [
+            {
+              id: data.media.id,
+              type: data.media.mime_type === 'text/plain' ? 'text' : 'image',
+              url: data.media.r2_url,
+              author: data.media.display_name || 'Khách mời',
+              timestamp: new Date(data.media.uploaded_at),
+            },
+            ...prev,
+          ]);
+        }
+      } catch {
+        // Ignore parse errors
+      }
+    };
+
+    es.onerror = () => {
+      setIsConnected(false);
+      setError(new Error('SSE connection failed'));
+      // Fallback to mock data on error
+      setMedia(
+        mockMedia.slice(0, 12).map((m) => ({
+          id: m.id,
+          type: m.mime_type === 'text/plain' ? 'text' : 'image',
+          url: m.r2_url,
+          author: m.display_name || 'Khách mời',
+          timestamp: new Date(m.uploaded_at),
+        }))
+      );
+    };
+
+    return () => {
+      es.close();
+      esRef.current = null;
+    };
+  }, [eventId, mockMode]);
+
+  return { media, isConnected, error };
+}

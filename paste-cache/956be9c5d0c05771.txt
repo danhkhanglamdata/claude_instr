@@ -1,0 +1,24 @@
+Được rồi , bây giờ mình sẽ trả lời và câu trả lời của mình sẽ gồm 2 phần , phần 1 là trả lời các câu hỏi của bạn , phần 2 là sẽ trình bày lại luồng của user guest khi tham gia nhé 
+
+Phần 1.
+Câu 1: Khi user quét QR trên điện thoại , hoặc có đường link truy cập , có thể thiết kế 1 dạng loading screen trước khi truy cập màn hình sự kiện , 
+
+nếu sự kiện riêng tư , thì thay vì truy cập màn hình sự kiện , thì phải truy cập màn hình nhập mã riêng tư rồi mới được truy cập 
+
+Câu 2: Locked state này tôi nghĩ chúng ta vẫn sẽ thiết kế , nhưng đây là 1 tính năng ở phần setting mà host được phép chọn , khoá sự kiện sẽ cho phép mọi người xem media nhưng không được phép upload nữa , khi đó user quét qr hay truy cập sự kiện thì lúc này sẽ không còn hiện button chia sẻ nữa , thì lúc này truy cập chỉ còn thấy màn hình thông báo và xem được ảnh thôi 
+
+Câu 3: Phần process upload này tôi nghĩ bỏ đi , không cần làm phức tạp 
+Câu 4: Không có giới hạn cho anonymous về về việc upload 
+Câu 5: Trước mắt chưa thiết kế tính năng duyệt , nếu host muốn có thể phải truy cập trực tiếp kho media để xoá nhé 
+
+Phần 2 : Luồng sản phẩm mong muốn của tôi 
+
+- Khi user quét mã QR truy cập sự kiện , lúc này nếu sự kiện là private -> ra màn hình nhập mã pin , còn nếu không thì đến ngay màn hình đầu tiên có thông tin sự kiện , mô tả , button truy cập sự kiện , đây chính là màn hình mặt đầu tiên giống trong mobile preview , có điều tôi muốn chuyển 2 button upload ảnh và xem ảnh , thành "tham gia sự kiện " 
+
+- Khi user bấm tham gia sự kiện , lúc này sẽ truy cập chính màn hình bên trong , giống phần mobile preview khi tạo sự kiện , có thông tin của tên sự kiện , màn hình nền , số album dịp được chia nếu có , ảnh chụp được chia sẻ và button upload ở dưới , chúng ta sẽ bỏ đi phần gửi ẩn danh ở như ở codebase hiện tại 
+
+- khi bấm vào upload thì giao diện từ dưới kéo lên 2 lựa chọn , upload ảnh/video hoặc gửi lời nhắn , nếu chọn upload ảnh/video thì cho ra phần chọn ảnh, video ở máy , có thể chúng ta sẽ set giới hạn số lượng và dung lượng , sau khi upload chọn xong thì sẽ hiển thị số ảnh và ở dưới có ô điền tên và text đi kèm ; còn nếu điền text thì sau này sẽ thiết kế thêm các ảnh nền cho điền text cho đẹp ; khi upload xong có thể sẽ nhận được thiệp cảm ơn (nếu có) -> màn hình thông báo chia sẻ thành công đi kèm button upload tiếp hay quay trở lại khu vực album để xem 
+
+đây là luồng tôi mong muốn , còn về giới hạn hay số lượng được upload , số lượng sự kiện sẽ phụ thuộc vào gói free , plus hay các ràng buộc khác liên quan ở phía host , chúng ta sẽ thảo luận và xây dựng sau nhé 
+
+đây là câu trả lời của tôi , hãy đọc kĩ và tổng hợp thông tin , xem có cần hỏi thêm hay gì không nhé , hãy đọc thật kĩ , tổ chức đội agents và đọc đi đọc lại 3 lần cho toi

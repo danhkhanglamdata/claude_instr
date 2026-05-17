@@ -1,0 +1,872 @@
+# System Architecture — Memoraize Frontend
+
+---
+
+## 1. High-Level Data Flow
+
+### Host Event Creation Flow
+```
+Host clicks "Create Event"
+    ↓
+EventCreateForm component
+    ↓
+useCreateEvent hook (React Query mutation)
+    ↓
+eventService.createEvent() (service layer)
+    ↓
+POST /events (via apiClient with Bearer token)
+    ↓
+Backend API returns Event object
+    ↓
+React Query invalidates ['events'] query
+    ↓
+useEvents hook refetches and updates UI
+    ↓
+EventList component re-renders with new event
+```
+
+### Guest QR Scan & Upload Flow
+```
+Guest scans QR code
+    ↓
+Browser opens /e/:shortCode
+    ↓
+EventPublic page loads
+    ↓
+GET /events/:code (unauthenticated, no token)
+    ↓
+Backend returns Event + Occasions
+    ↓
+UI renders event cover, occasion tabs, gallery
+    ↓
+Guest selects occasion → gallery auto-selects current time-based occasion
+    ↓
+Guest clicks "Upload Photo"
+    ↓
+UploadSheet modal opens
+    ↓
+Guest selects file (validates size/type client-side)
+    ↓
+useUpload hook calls mediaService.getPresignedUrl()
+    ↓
+POST /events/:id/media/presigned-url
+    ↓
+Backend returns { url, fields, ... }
+    ↓
+useUpload uploads directly to Cloudflare R2 (NOT through backend)
+    ↓
+Upload completes → useUpload calls mediaService.confirmUpload()
+    ↓
+POST /events/:id/media/confirm (with media_id, guest_sid, field_values)
+    ↓
+Backend links media to event + guest session
+    ↓
+Toast: "Gửi rồi! Đẹp lắm 🎉"
+    ↓
+MediaGrid refetches via React Query
+    ↓
+New media appears in gallery with skeleton → fade in
+```
+
+### Liveshow Realtime Display Flow
+```
+Host navigates to /liveshow/:eventId
+    ↓
+LiveshowDisplay component mounts
+    ↓
+useLiveshow hook establishes SSE connection
+    ↓
+EventSource("/api/events/:id/live")
+    ↓
+Backend sends events: media.added, media.moderated, media.rejected
+    ↓
+Hook receives event → updates React Query cache directly
+    ↓
+MediaCarousel component subscribes to same query
+    ↓
+New media slides in from bottom with 400ms ease-out cubic-bezier animation
+    ↓
+"[Name] shared a photo" banner appears bottom-left for 3s
+    ↓
+Guest updates their phone gallery → also sees new media via SSE
+```
+
+---
+
+## 2. Frontend Architecture Layers
+
+### Layer 1: Pages (Route Handlers)
+**Responsibility:** Routing params, page layout, component orchestration  
+**Example:** `DashboardPage.tsx`
+
+```typescript
+const DashboardPage = () => {
+  const { userId } = useParams();
+  const { data: user } = useUser(userId); // Hook call
+  const { data: events } = useMyEvents(); // Hook call
+
+  return (
+    <HostLayout>
+      <PageHeader title="My Events" action={<CreateEventButton />} />
+      <EventGrid events={events} />
+    </HostLayout>
+  );
+};
+```
+
+**What it does:**
+- Extracts route params
+- Calls data-fetching hooks
+- Orchestrates feature components
+- Handles 4 states (loading, error, empty, success)
+
+**What it doesn't do:**
+- Call services directly
+- Contain complex business logic
+- Manage form state (use React Hook Form)
+
+---
+
+### Layer 2: Hooks (Business Logic)
+**Responsibility:** Data fetching, mutations, state transformation  
+**Example:** `useCreateEvent.ts`
+
+```typescript
+export const useCreateEvent = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: CreateEventPayload) =>
+      eventService.createEvent(payload),
+    
+    onSuccess: (newEvent) => {
+      // Invalidate cache so list refetches
+      queryClient.invalidateQueries(['events']);
+      
+      // Or optimistically update
+      queryClient.setQueryData(
+        ['events'],
+        (old: Event[] | undefined) => [newEvent, ...(old || [])]
+      );
+      
+      toast.success('Event created!');
+      navigate(`/events/${newEvent.id}`);
+    },
+    
+    onError: (error: Error) => {
+      toast.error(`Failed: ${error.message}`);
+    },
+  });
+};
+```
+
+**What it does:**
+- Wraps React Query `useQuery` and `useMutation`
+- Manages loading, error states
+- Invalidates related queries
+- Calls services
+- Handles side effects (toast, navigation)
+
+**What it doesn't do:**
+- Return JSX
+- Import components
+- Directly manipulate DOM
+
+---
+
+### Layer 3: Services (HTTP Communication)
+**Responsibility:** API calls, response transformation  
+**Example:** `eventService.ts`
+
+```typescript
+export const eventService = {
+  async createEvent(payload: CreateEventPayload): Promise<Event> {
+    const response = await apiClient.post<Event>(
+      endpoints.events.create,
+      payload
+    );
+    return response.data;
+  },
+
+  async updateEventSettings(
+    eventId: string,
+    settings: Partial<Event['settings']>
+  ): Promise<Event> {
+    const response = await apiClient.put<Event>(
+      endpoints.events.settings(eventId),
+      { settings }
+    );
+    return response.data;
+  },
+};
+```
+
+**What it does:**
+- Calls `apiClient` (Axios instance)
+- Uses centralized URLs from `endpoints.ts`
+- Transforms response format if needed
+- Throws errors for hook to catch
+
+**What it doesn't do:**
+- Manage state
+- Call other hooks
+- Make decisions about data
+
+---
+
+### Layer 4: HTTP Client (Request/Response)
+**Responsibility:** Interceptors, token refresh, retry logic  
+**Example:** `services/http/client.ts`
+
+```typescript
+const apiClient = axios.create({
+  baseURL: config.apiUrl,
+  timeout: 30000,
+});
+
+// Request interceptor: Add token
+apiClient.interceptors.request.use((config) => {
+  const { accessToken } = useAuthStore.getState();
+  if (accessToken) {
+    config.headers.Authorization = `Bearer ${accessToken}`;
+  }
+  return config;
+});
+
+// Response interceptor: Refresh token on 401
+let isRefreshing = false;
+let failedQueue: any[] = [];
+
+const processQueue = (error: any) => {
+  failedQueue.forEach((prom) => {
+    if (error) {
+      prom.reject(error);
+    } else {
+      prom.resolve();
+    }
+  });
+  failedQueue = [];
+};
+
+apiClient.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    if (error.response?.status === 401) {
+      if (!isRefreshing) {
+        isRefreshing = true;
+        try {
+          const { refreshToken } = useAuthStore.getState();
+          const { data } = await axios.post(endpoints.auth.refresh, {
+            refresh_token: refreshToken,
+          });
+          useAuthStore.getState().setAuth(data.user, data.access_token, data.refresh_token);
+          processQueue(null);
+        } catch (err) {
+          processQueue(err);
+          useAuthStore.getState().logout();
+        } finally {
+          isRefreshing = false;
+        }
+      }
+      return new Promise((resolve, reject) => {
+        failedQueue.push({ resolve, reject });
+      }).then(() => apiClient(error.config));
+    }
+    return Promise.reject(error);
+  }
+);
+
+export { apiClient };
+```
+
+**What it does:**
+- Adds Bearer token to requests
+- Refreshes token on 401 (with request queue to prevent duplication)
+- Sets base URL from environment
+- Handles timeouts
+
+---
+
+## 3. State Management Architecture
+
+### React Query (Server State)
+```
+Backend API (source of truth)
+    ↓
+React Query cache { queryKey: [cached data] }
+    ↓
+Hook returns { data, isLoading, error, refetch }
+    ↓
+Component renders data
+    ↓
+User action triggers mutation
+    ↓
+Mutation succeeds → invalidate queryKey
+    ↓
+React Query refetches → component re-renders
+```
+
+**Example:**
+```typescript
+// Query: Read data
+const { data: events } = useQuery({
+  queryKey: ['events'],
+  queryFn: () => eventService.listEvents(),
+  staleTime: 5 * 60 * 1000, // 5 min
+});
+
+// Mutation: Write data
+const { mutate: deleteEvent } = useMutation({
+  mutationFn: (eventId: string) => eventService.deleteEvent(eventId),
+  onSuccess: () => {
+    queryClient.invalidateQueries(['events']); // Refetch list
+    queryClient.removeQueries(['event', deletedId]); // Remove single event cache
+  },
+});
+```
+
+**Cache Keys Must Be Predictable:**
+```typescript
+// ✅ CORRECT structure
+['events']                        // All events
+['events', { status: 'active' }]  // Filtered events
+['event', eventId]                // Single event
+['event', eventId, 'media']       // Event media list
+['event', eventId, 'media', mediaId] // Single media
+
+// Enables invalidation at any level
+queryClient.invalidateQueries(['event', eventId]); // Invalidates all sub-queries
+```
+
+### Zustand (Client State)
+```typescript
+// Store: User auth state + UI preferences
+export const useAuthStore = create((set) => ({
+  user: null,
+  accessToken: null,
+  isAuthenticated: false,
+  setAuth: (user, accessToken, refreshToken) => set({ user, accessToken, isAuthenticated: true }),
+  logout: () => set({ user: null, accessToken: null, isAuthenticated: false }),
+}));
+
+// Usage in component
+const MyComponent = () => {
+  const { user, isAuthenticated } = useAuthStore();
+  
+  return isAuthenticated ? <Dashboard user={user} /> : <LoginPage />;
+};
+```
+
+**When to use Zustand:**
+- Auth state (current user, tokens)
+- Global UI state (sidebar open, theme)
+- NOT for server data (use React Query)
+
+---
+
+## 4. Feature Gating Architecture
+
+### Three Tiers of Access Control
+
+#### Tier 1: Route-Level (AuthGuard)
+```typescript
+const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
+  const { isAuthenticated } = useAuthStore();
+  
+  if (!isAuthenticated) {
+    return <Navigate to="/login" />;
+  }
+  
+  return <>{children}</>;
+};
+
+// Usage in router
+<Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+```
+
+#### Tier 2: Feature-Level (FeatureSlot Component) — NOT YET IMPLEMENTED
+```typescript
+// ✅ FUTURE pattern
+<FeatureSlot feature="allow_moderation" eventId={eventId}>
+  <ModerationPanel event={event} />
+</FeatureSlot>
+
+// If user's plan doesn't allow moderation, shows UpsellModal instead
+```
+
+**How FeatureSlot works:**
+```typescript
+const FeatureSlot: React.FC<FeatureSlotProps> = ({
+  feature,
+  eventId,
+  children,
+  fallback,
+}) => {
+  const { data: permissions, isLoading } = useEventPermissions(eventId);
+
+  if (isLoading) return <Skeleton />;
+
+  const isAllowed = permissions?.allowed_features?.includes(feature);
+
+  if (!isAllowed) {
+    return fallback || <UpsellModal feature={feature} />;
+  }
+
+  return <>{children}</>;
+};
+```
+
+#### Tier 3: Component-Level (Imperative Check)
+```typescript
+// Currently used, should be replaced with FeatureSlot
+const EventSettings = ({ event }: { event: Event }) => {
+  const canModerate = featureService.can('allow_moderation', event);
+  
+  return (
+    <div>
+      {canModerate && <ModerationSection />}
+      <BasicSettingsSection />
+    </div>
+  );
+};
+```
+
+### Feature Permission Data Model
+```typescript
+interface EventPermissions {
+  plan_name: 'free' | 'event' | 'business';
+  permissions: {
+    allow_occasions: boolean;
+    allow_anonymous: boolean;
+    allow_custom_fields: boolean;
+    allow_export: boolean;
+    allow_moderation: boolean;
+    allow_branding: boolean;
+    max_occasions: number;
+    max_storage_bytes: number;
+    storage_used_bytes: number;
+  };
+}
+
+// Fetched via React Query
+const useEventPermissions = (eventId: string) => {
+  return useQuery({
+    queryKey: ['event', eventId, 'permissions'],
+    queryFn: () => eventService.getEventPermissions(eventId),
+  });
+};
+
+// On successful payment, invalidate this cache
+const { mutate: purchasePlan } = useMutation({
+  mutationFn: (planId: string) => paymentService.purchasePlan(planId),
+  onSuccess: (newEvent) => {
+    queryClient.invalidateQueries(['event', eventId, 'permissions']);
+    toast.success('Plan upgraded!');
+  },
+});
+```
+
+---
+
+## 5. Real-Time Updates (SSE)
+
+### SSE Connection Management
+```typescript
+export const useLiveshow = (eventId: string) => {
+  const [mediaList, setMediaList] = useState<Media[]>([]);
+  const [isConnected, setIsConnected] = useState(false);
+  const queryClient = useQueryClient();
+
+  useEffect(() => {
+    // Establish SSE connection
+    const eventSource = new EventSource(
+      `${config.apiUrl}/events/${eventId}/live`
+    );
+
+    eventSource.on('open', () => setIsConnected(true));
+
+    eventSource.on('media.added', (e) => {
+      const newMedia = JSON.parse(e.data);
+      
+      // Update React Query cache directly (no refetch)
+      queryClient.setQueryData(
+        ['event', eventId, 'media'],
+        (old: Media[] | undefined) => [newMedia, ...(old || [])]
+      );
+
+      setMediaList((prev) => [newMedia, ...prev]);
+    });
+
+    eventSource.on('media.moderated', (e) => {
+      const { media_id, status } = JSON.parse(e.data);
+      // Update specific media in cache
+      queryClient.setQueryData(
+        ['media', media_id],
+        (old: Media | undefined) =>
+          old ? { ...old, moderation_status: status } : undefined
+      );
+    });
+
+    eventSource.on('error', () => {
+      setIsConnected(false);
+      // Implement exponential backoff reconnect
+      setTimeout(() => {
+        eventSource.close();
+        // Reconnect logic here
+      }, 3000);
+    });
+
+    // Cleanup: close connection on unmount
+    return () => {
+      eventSource.close();
+    };
+  }, [eventId, queryClient]);
+
+  return { mediaList, isConnected };
+};
+```
+
+**Key points:**
+- Hook manages connection lifecycle
+- Updates React Query cache directly (no refetch noise)
+- Auto-reconnect on disconnect
+- Cleanup on unmount
+
+---
+
+## 6. Guest Session Management
+
+### Session Flow (No Auth)
+```
+Guest scans QR → /e/:shortCode
+    ↓
+EventPublic page loads
+    ↓
+WelcomeScreen: "Enter your name"
+    ↓
+Guest submits name
+    ↓
+useGuestSession hook generates session_id
+    ↓
+localStorage.setItem('memoraize_guest_sid', sessionId)
+    ↓
+localStorage.setItem('memoraize_guest_name', name)
+    ↓
+localStorage.setItem('memoraize_event_id', eventId)
+    ↓
+Gallery loads
+    ↓
+Guest uploads photo
+    ↓
+useUpload reads from localStorage
+    ↓
+POST /events/:id/media with headers:
+    {
+      'X-Session-ID': memoraize_guest_sid,
+      'X-Guest-Name': memoraize_guest_name
+    }
+    ↓
+Backend associates media with guest via session_id
+    ↓
+Gallery refetches
+    ↓
+Guest sees their media (name visible if not anonymous)
+```
+
+**Session Key in Header:**
+```typescript
+// apiClient interceptor
+apiClient.interceptors.request.use((config) => {
+  const sessionId = localStorage.getItem('memoraize_guest_sid');
+  const guestName = localStorage.getItem('memoraize_guest_name');
+  
+  if (sessionId) {
+    config.headers['X-Session-ID'] = sessionId;
+  }
+  if (guestName) {
+    config.headers['X-Guest-Name'] = guestName;
+  }
+  
+  return config;
+});
+```
+
+---
+
+## 7. Upload Architecture (Presigned URL)
+
+### Flow Diagram
+```
+Guest selects file (client-side validation)
+    ↓
+useUpload calls mediaService.getPresignedUrl()
+    ↓
+POST /events/:id/media/presigned-url
+    Backend: Validates request + file size + remaining quota
+    Backend: Generates R2 presigned URL + form fields
+    ↓
+Backend returns { url, fields: { key, policy, signature }, expires_in: 3600 }
+    ↓
+useUpload updates progress state (0%)
+    ↓
+fetch(presignedUrl, {
+  method: 'POST',
+  body: formData (file + form fields)
+})
+    ↓
+Cloudflare R2 receives file directly (not backend)
+    ↓
+useUpload updates progress (100%)
+    ↓
+mediaService.confirmUpload({ eventId, mediaId, fieldValues, guestName })
+    ↓
+POST /api/events/:id/media/confirm
+    Backend: Marks media as uploaded, links to event
+    ↓
+React Query invalidates ['event', eventId, 'media']
+    ↓
+MediaGrid refetches
+    ↓
+Toast: "Gửi rồi! Đẹp lắm 🎉"
+```
+
+### Upload Hook Implementation
+```typescript
+export const useUpload = (eventId: string) => {
+  const [progress, setProgress] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+
+  const upload = async (file: File) => {
+    try {
+      setError(null);
+      
+      // 1. Validate client-side
+      if (file.size > MAX_FILE_SIZE) {
+        throw new Error(`File too large (max ${formatFileSize(MAX_FILE_SIZE)})`);
+      }
+      
+      // 2. Request presigned URL
+      const { url, fields, media_id } = await mediaService.getPresignedUrl(
+        eventId,
+        file.name,
+        file.type
+      );
+      
+      // 3. Upload directly to R2
+      const formData = new FormData();
+      Object.entries(fields).forEach(([key, value]) => {
+        formData.append(key, value);
+      });
+      formData.append('file', file);
+      
+      const xhr = new XMLHttpRequest();
+      xhr.upload.addEventListener('progress', (e) => {
+        if (e.lengthComputable) {
+          setProgress((e.loaded / e.total) * 100);
+        }
+      });
+      
+      await new Promise((resolve, reject) => {
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) resolve(xhr);
+          else reject(new Error('Upload failed'));
+        };
+        xhr.onerror = () => reject(new Error('Network error'));
+        xhr.open('POST', url);
+        xhr.send(formData);
+      });
+      
+      // 4. Confirm with backend
+      await mediaService.confirmUpload(eventId, media_id);
+      
+      // 5. Success
+      toast.success('Gửi rồi! Đẹp lắm 🎉');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Upload failed';
+      setError(message);
+      toast.error(message);
+    }
+  };
+
+  return { upload, progress, error };
+};
+```
+
+---
+
+## 8. Component Hierarchy
+
+```
+App (router wrapper)
+  ├─ AuthGuard (route protection)
+  │   ├─ HostLayout
+  │   │   ├─ Sidebar
+  │   │   └─ DashboardPage
+  │   │       ├─ PageHeader
+  │   │       ├─ EventGrid
+  │   │       │   └─ EventCard[] (connected to useEvents query)
+  │   │       └─ CreateEventModal
+  │   │           └─ EventForm
+  │   │               └─ Input[], Button
+  │   │
+  │   └─ EventDetailPage
+  │       ├─ EventHeader
+  │       ├─ Tabs (Occasions, Gallery, Settings)
+  │       │
+  │       ├─ OccasionTab
+  │       │   └─ OccasionList
+  │       │       └─ OccasionCard[]
+  │       │
+  │       ├─ GalleryTab
+  │       │   ├─ MediaGrid
+  │       │   │   └─ MediaThumbnail[]
+  │       │   └─ ImageLightbox (modal)
+  │       │
+  │       └─ SettingsTab
+  │           ├─ FeatureSlot (for advanced settings)
+  │           │   └─ ModerationToggle
+  │           │   └─ AnonymousToggle
+  │           │   └─ BrandingUpload
+  │           └─ BasicSettings
+  │
+  └─ EventPublicPage (/e/:shortCode) — Guest flow
+      ├─ EventCover (image + overlay)
+      ├─ GuestName input (if not set)
+      ├─ OccasionTabs
+      │   └─ MediaGrid (SSE-connected, realtime)
+      │       └─ MediaThumbnail[] (animate in via skeleton)
+      └─ UploadButton (sticky bottom)
+          └─ UploadSheet
+              ├─ FileInput
+              ├─ ProgressBar
+              └─ FormFields (if host requires)
+```
+
+---
+
+## 9. Data Models & API Contracts
+
+### Event Lifecycle
+```
+Event.status: 'draft' → 'active' → 'closed' | 'archived'
+
+draft: Being configured (host in setup)
+active: Accepting submissions
+closed: Not accepting but displaying gallery/liveshow
+archived: Kept for history but not active
+```
+
+### Media Moderation
+```
+Media.moderation_status: 'pending' | 'approved' | 'rejected'
+
+pending: Uploaded by guest, waiting for host approval (if enabled)
+approved: Visible in gallery and liveshow
+rejected: Hidden from guests, kept in system for audit
+```
+
+### Occasion Auto-Selection
+```
+Guest lands on /e/:shortCode
+    ↓
+System loads event.occasions[]
+    ↓
+For each occasion:
+  if (now < occasion.starts_at) → upcoming
+  if (occasion.starts_at <= now < occasion.ends_at) → active
+  if (now >= occasion.ends_at) → past
+    ↓
+If any occasion is active:
+  auto-select that occasion
+Else if any upcoming:
+  show "Event hasn't started" + next start time
+Else:
+  show all occasions, let guest pick
+```
+
+---
+
+## 10. Error Handling Strategy
+
+### Error Types & Responses
+
+| Error | HTTP | Handling |
+|-------|------|----------|
+| Unauthorized | 401 | Refresh token → retry. If refresh fails, logout. |
+| Forbidden | 403 | Check if `upgrade_required` in body → show UpsellModal. Else 403 page. |
+| Validation | 422 | Show field-level errors in form. |
+| Rate Limited | 429 | Show "Please wait a moment" toast, retry after delay. |
+| Server Error | 500 | Show generic error message, offer retry. |
+| Network Error | N/A | Show offline banner, queue for sync when online. |
+
+### Error Boundary (Route Level)
+```typescript
+const ErrorBoundary = ({ children }: { children: React.ReactNode }) => {
+  const [error, setError] = useState<Error | null>(null);
+
+  if (error) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-cream-50">
+        <h1 className="text-heading-lg font-700">Something went wrong</h1>
+        <p className="text-body-md text-warm-600">{error.message}</p>
+        <button
+          onClick={() => {
+            setError(null);
+            window.location.reload();
+          }}
+          className="btn btn-primary"
+        >
+          Reload
+        </button>
+      </div>
+    );
+  }
+
+  return <>{children}</>;
+};
+```
+
+---
+
+## 11. Performance Considerations
+
+### Code Splitting
+- Pages: Lazy-loaded via `React.lazy()`
+- Vendor: Automatically split by Vite
+- Threshold: Aim for <200KB initial bundle (gzipped)
+
+### Query Caching
+- Events: 5min stale time (changes less frequently)
+- Media: 30s stale time (changes frequently)
+- Permissions: 10min stale time (changes on subscription update)
+
+### Image Optimization
+- Thumbnails: Serve at max 300x300, WebP format
+- Cover images: 1200x675, lazy-loaded on scroll
+- Liveshow: Full-resolution, cached by browser
+
+---
+
+## 12. Integration Points
+
+### Backend Dependencies
+- REST API at `VITE_API_URL`
+- SSE endpoint for liveshow realtime
+- R2 presigned URL generation
+- Auth: Bearer token + refresh token flow
+- Payment: MoMo/VNPay integration (webhook handling)
+
+### Third-Party Services
+- Cloudflare R2: File storage (presigned uploads)
+- Payment gateway: MoMo, VNPay (Vietnam-specific)
+- Analytics: (TBD — could use Sentry for errors)
+
+---
+
+## 13. Unresolved Design Decisions
+
+1. **Offline support** — Should guest uploads queue if offline? (Planned for Phase 4)
+2. **Media versioning** — Can hosts replace media or only delete? (Spec needed)
+3. **Guest identification** — Anonymous guest + named guest in same event — how display? (UI spec needed)
+4. **Liveshow moderation** — Host approves before display or display then moderate? (Current: display-then-moderate)
+5. **Storage cleanup** — When does deleted media get removed from R2? (Immediate or delay?)

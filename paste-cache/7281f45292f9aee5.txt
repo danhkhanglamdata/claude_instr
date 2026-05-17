@@ -1,0 +1,18 @@
+[plugin:vite:import-analysis] Failed to resolve import "../../../../components/ui/Button" from "src/features/events/pages/host/components/LiveEventCard.tsx". Does the file exist?
+C:/Users/Admin/OneDrive/Máy tính/joysnap_verg/src/features/events/pages/host/components/LiveEventCard.tsx:3:23
+1  |  import { Fragment, jsxDEV } from "react/jsx-dev-runtime";
+2  |  import { Link } from "react-router-dom";
+3  |  import { Button } from "../../../../components/ui/Button";
+   |                          ^
+4  |  import { Play, Image as ImageIcon } from "lucide-react";
+5  |  export const LiveEventCard = ({ eventId, eventTitle, slug }) => /* @__PURE__ */ jsxDEV("div", { className: "bg-cream-100 rounded-card border border-cream-200 shadow-card p-5 flex flex-col gap-4 h-full", children: [
+    at TransformPluginContext._formatLog (file:///C:/Users/Admin/OneDrive/M%C3%A1y%20t%C3%ADnh/joysnap_verg/node_modules/vite/dist/node/chunks/dep-Dq2t6Dq0.js:42553:41)
+    at TransformPluginContext.error (file:///C:/Users/Admin/OneDrive/M%C3%A1y%20t%C3%ADnh/joysnap_verg/node_modules/vite/dist/node/chunks/dep-Dq2t6Dq0.js:42550:16)
+    at normalizeUrl (file:///C:/Users/Admin/OneDrive/M%C3%A1y%20t%C3%ADnh/joysnap_verg/node_modules/vite/dist/node/chunks/dep-Dq2t6Dq0.js:40529:23)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async file:///C:/Users/Admin/OneDrive/M%C3%A1y%20t%C3%ADnh/joysnap_verg/node_modules/vite/dist/node/chunks/dep-Dq2t6Dq0.js:40648:37
+    at async Promise.all (index 2)
+    at async TransformPluginContext.transform (file:///C:/Users/Admin/OneDrive/M%C3%A1y%20t%C3%ADnh/joysnap_verg/node_modules/vite/dist/node/chunks/dep-Dq2t6Dq0.js:40575:7)
+    at async EnvironmentPluginContainer.transform (file:///C:/Users/Admin/OneDrive/M%C3%A1y%20t%C3%ADnh/joysnap_verg/node_modules/vite/dist/node/chunks/dep-Dq2t6Dq0.js:42348:18)
+    at async loadAndTransform (file:///C:/Users/Admin/OneDrive/M%C3%A1y%20t%C3%ADnh/joysnap_verg/node_modules/vite/dist/node/chunks/dep-Dq2t6Dq0.js:35740:27)
+    at async viteTransformMiddleware (file:///C:/Users/Admin/OneDrive/M%C3%A1y%20t%C3%ADnh/joysnap_verg/node_modules/vite/dist/node/chunks/dep-Dq2t6Dq0.js:37264:24

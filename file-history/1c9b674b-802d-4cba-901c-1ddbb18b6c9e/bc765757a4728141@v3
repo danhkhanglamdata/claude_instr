@@ -1,0 +1,213 @@
+import React, { useState, useRef, useEffect } from 'react';
+import { UserCircle, LogOut, ChevronLeft, User } from 'lucide-react';
+import { cn } from '../../utils';
+import toast from 'react-hot-toast';
+import { Modal } from '../ui/Modal';
+import { Button } from '../ui/Button';
+
+interface AccountMenuProps {
+  user: { email: string; full_name: string; plan?: string } | null;
+  logout: () => void;
+  variant?: 'navbar' | 'sidebar';
+}
+
+const PLAN_LABEL: Record<string, string> = {
+  free: 'Gói Miễn phí',
+  event: 'Gói Sự kiện',
+  business: 'Gói Business',
+};
+
+export const AccountMenu: React.FC<AccountMenuProps> = ({
+  user,
+  logout,
+  variant = 'navbar',
+}) => {
+  const [open, setOpen] = useState(false);
+  const [profileEditOpen, setProfileEditOpen] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const [editName, setEditName] = useState(user?.full_name ?? '');
+  const ref = useRef<HTMLDivElement>(null);
+
+  // Close on outside click
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, []);
+
+  const openProfileEdit = () => {
+    setEditName(user?.full_name ?? '');
+    setOpen(false);
+    setProfileEditOpen(true);
+  };
+
+  const openLogoutConfirm = () => {
+    setOpen(false);
+    setLogoutConfirmOpen(true);
+  };
+
+  const handleSave = () => {
+    // TODO: replace with useUpdateProfile hook + store update when backend is ready
+    toast.success('Đã lưu thông tin!');
+    setProfileEditOpen(false);
+  };
+
+  const handleLogoutConfirm = () => {
+    setLogoutConfirmOpen(false);
+    logout();
+  };
+
+  const triggerClasses =
+    variant === 'navbar'
+      ? 'flex items-center gap-2 px-3 py-1.5 rounded-pill bg-cream-100 border border-cream-200 hover:bg-cream-200 transition-all'
+      : 'w-full flex items-center gap-2.5 px-2 py-2 rounded-lg transition-all text-left hover:bg-cream-100';
+
+  return (
+    <div ref={ref} className={cn('relative', variant === 'navbar' ? 'overflow-hidden' : '')}>
+      {/* Trigger button */}
+      <button onClick={() => setOpen(v => !v)} className={cn(triggerClasses)}>
+        <UserCircle className={cn('w-5 h-5 shrink-0', variant === 'navbar' ? 'text-orange-500' : 'text-warm-400')} />
+        {variant === 'navbar' ? (
+          <span className="text-sm font-semibold text-warm-800 max-w-[100px] truncate">
+            {user?.full_name?.split(' ').pop()}
+          </span>
+        ) : (
+          <div className="min-w-0">
+            <p className="text-[12px] font-bold text-warm-800 truncate leading-tight">{user?.full_name}</p>
+            <p className="text-[10px] text-warm-400 truncate leading-tight">{user?.email}</p>
+          </div>
+        )}
+      </button>
+
+      {/* Dropdown */}
+      {open && (
+        <div className={cn(
+          'absolute z-50 bg-white rounded-2xl shadow-modal border border-cream-200 overflow-hidden',
+          variant === 'navbar'
+            ? 'right-0 top-[calc(100%+8px)] w-64'
+            : 'left-0 bottom-full mb-2 w-full min-w-[220px]'
+        )}>
+          {/* User info */}
+          <div className="px-4 py-4 border-b border-cream-200 bg-cream-50">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-orange-100 flex items-center justify-center flex-shrink-0">
+                <span className="text-orange-600 font-black text-sm">
+                  {user?.full_name?.charAt(0).toUpperCase()}
+                </span>
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-warm-900 truncate">{user?.full_name}</p>
+                <p className="text-[11px] text-warm-500 truncate">{user?.email}</p>
+                <span className="inline-block mt-1 text-[10px] font-bold text-orange-600 bg-orange-50 border border-orange-100 rounded-full px-2 py-0.5">
+                  {PLAN_LABEL[user?.plan ?? 'free'] ?? 'Gói Miễn phí'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Actions */}
+          <div className="py-1">
+            <button
+              onClick={openProfileEdit}
+              className="w-full flex items-center gap-2.5 px-4 py-3 text-[13px] font-medium text-warm-700 hover:bg-cream-50 transition-colors"
+            >
+              <User className="w-4 h-4 text-warm-400" />
+              Thông tin cá nhân
+            </button>
+            <div className="border-t border-cream-100" />
+            <button
+              onClick={openLogoutConfirm}
+              className="w-full flex items-center gap-2.5 px-4 py-3 text-[13px] font-medium text-error hover:bg-red-50 transition-colors"
+            >
+              <LogOut className="w-4 h-4" />
+              Đăng xuất
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Profile edit modal */}
+      <Modal
+        isOpen={profileEditOpen}
+        onClose={() => setProfileEditOpen(false)}
+        title="Chỉnh sửa thông tin"
+        size="sm"
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              className="rounded-pill px-4 py-2 font-semibold text-sm"
+              onClick={() => setProfileEditOpen(false)}
+            >
+              Huỷ
+            </Button>
+            <Button
+              className="rounded-pill px-4 py-2 font-semibold text-sm"
+              onClick={handleSave}
+            >
+              Lưu thay đổi
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="block text-sm font-semibold text-warm-700 mb-1.5">Họ tên</label>
+            <input
+              value={editName}
+              onChange={e => setEditName(e.target.value)}
+              className="w-full px-3 py-2 text-sm border border-cream-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-400 bg-cream-50"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-semibold text-warm-700 mb-1.5">Email</label>
+            <input
+              value={user?.email ?? ''}
+              disabled
+              className="w-full px-3 py-2 text-sm border border-cream-200 rounded-lg bg-cream-100 text-warm-400 cursor-not-allowed"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-semibold text-warm-700 mb-1.5">Gói hiện tại</label>
+            <p className="text-sm font-bold text-orange-600 capitalize">
+              {PLAN_LABEL[user?.plan ?? 'free'] ?? 'Gói Miễn phí'}
+            </p>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Logout confirm modal */}
+      <Modal
+        isOpen={logoutConfirmOpen}
+        onClose={() => setLogoutConfirmOpen(false)}
+        title="Đăng xuất"
+        size="sm"
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              className="rounded-pill px-4 py-2 font-semibold text-sm"
+              onClick={() => setLogoutConfirmOpen(false)}
+            >
+              Huỷ
+            </Button>
+            <Button
+              className="rounded-pill px-4 py-2 font-semibold text-sm bg-error text-white hover:bg-red-700"
+              onClick={handleLogoutConfirm}
+            >
+              Đăng xuất
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-warm-700">
+          Bạn có chắc muốn đăng xuất không?
+        </p>
+      </Modal>
+    </div>
+  );
+};

@@ -1,0 +1,223 @@
+import React from 'react';
+import { Check, X, Shield, AlertCircle } from 'lucide-react';
+import { useEventMedia, useApproveMedia, useRejectMedia, useBulkApproveMedia, useBulkRejectMedia } from '../../../../hooks/api/useMedia';
+import { Button } from '../../../../components/ui/Button';
+import { cn } from '../../../../utils';
+import { Media } from '../../../../types';
+
+interface ModerationTabProps {
+  eventId: string;
+}
+
+/** Skeleton card for loading state */
+function ModerationCardSkeleton() {
+  return (
+    <div className="bg-cream-100 border border-cream-200 rounded-card-sm p-3 space-y-2">
+      <div className="aspect-[4/3] rounded-lg skeleton" />
+      <div className="w-24 h-3 rounded-full skeleton" />
+      <div className="w-16 h-3 rounded-full skeleton" />
+      <div className="flex gap-2 pt-1">
+        <div className="flex-1 h-8 rounded-pill skeleton" />
+        <div className="flex-1 h-8 rounded-pill skeleton" />
+      </div>
+    </div>
+  );
+}
+
+/** Single pending media card */
+function PendingCard({
+  media,
+  onApprove,
+  onReject,
+  isPending,
+}: {
+  media: Media;
+  onApprove: (id: string) => void;
+  onReject: (id: string) => void;
+  isPending: boolean;
+}) {
+  const isText  = media.mime_type === 'text/plain';
+  const time    = new Date(media.uploaded_at).toLocaleString('vi-VN', {
+    hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit',
+  });
+
+  return (
+    <div className="bg-white border border-cream-200 rounded-card-sm overflow-hidden shadow-card hover:shadow-card-hover transition-shadow">
+      {/* Thumbnail — fixed 120px height */}
+      <div className="h-[120px] bg-cream-100 flex items-center justify-center overflow-hidden">
+        {isText ? (
+          <div className="w-full h-full bg-[#1a1a1a] flex items-center justify-center p-4 text-center">
+            <p className="text-white text-[10px] italic leading-relaxed line-clamp-4">
+              "{media.caption}"
+            </p>
+          </div>
+        ) : (
+          <img
+            src={media.r2_url}
+            className="w-full h-full object-cover"
+            alt=""
+            referrerPolicy="no-referrer"
+            loading="lazy"
+          />
+        )}
+      </div>
+
+      {/* Meta */}
+      <div className="p-3 space-y-1">
+        <p className="text-[12px] font-bold text-warm-900 truncate">
+          {media.display_name || 'Khách ẩn danh'}
+        </p>
+        <p className="text-[11px] text-warm-600">{time}</p>
+
+        {/* AI reason tag — placeholder until AI moderation is wired */}
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-orange-50 border border-orange-100 rounded-pill text-[10px] text-orange-700 font-semibold">
+          <AlertCircle className="w-2.5 h-2.5" />
+          Chờ duyệt thủ công
+        </span>
+      </div>
+
+      {/* Action buttons */}
+      <div className="px-3 pb-3 flex gap-2">
+        <button
+          disabled={isPending}
+          onClick={() => onReject(media.id)}
+          className={cn(
+            'flex-1 h-8 flex items-center justify-center gap-1.5 rounded-pill border border-error/30 text-error text-[11px] font-bold transition-colors',
+            isPending ? 'opacity-50 cursor-not-allowed' : 'hover:bg-error/5 active:scale-95'
+          )}
+        >
+          <X className="w-3.5 h-3.5" />
+          Từ chối
+        </button>
+        <button
+          disabled={isPending}
+          onClick={() => onApprove(media.id)}
+          className={cn(
+            'flex-1 h-8 flex items-center justify-center gap-1.5 rounded-pill bg-orange-500 text-white text-[11px] font-bold transition-all',
+            isPending ? 'opacity-50 cursor-not-allowed' : 'hover:bg-orange-900 active:scale-95'
+          )}
+        >
+          <Check className="w-3.5 h-3.5" />
+          Duyệt
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function ModerationTab({ eventId }: ModerationTabProps) {
+  const { data, isLoading, isError, refetch } =
+    useEventMedia(eventId, { moderation_status: 'pending' });
+
+  // Use hooks for single-item approve/reject (handles invalidation + toasts)
+  const approveMedia = useApproveMedia(eventId);
+  const rejectMedia  = useRejectMedia(eventId);
+
+  // P0-3 fix: Bulk operations now use proper hooks with Promise.allSettled
+  const bulkApprove = useBulkApproveMedia(eventId);
+  const bulkReject  = useBulkRejectMedia(eventId);
+
+  const pendingItems: Media[] = React.useMemo(
+    () => data?.pages.flatMap(p => p.media ?? []) ?? [],
+    [data]
+  );
+
+  // P2-3 fix: Toast fires AFTER mutations complete (onSuccess)
+  const handleApproveAll = () => {
+    const ids = pendingItems.map(m => m.id);
+    bulkApprove.mutate(ids);
+  };
+
+  const handleRejectAll = () => {
+    const ids = pendingItems.map(m => m.id);
+    bulkReject.mutate(ids);
+  };
+
+  // Loading state
+  if (isLoading) {
+    return (
+      <div className="space-y-4">
+        <div className="w-full h-12 rounded-card-sm skeleton" />
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+          {Array.from({ length: 8 }).map((_, i) => (
+            <ModerationCardSkeleton key={i} />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  // Error state
+  if (isError) {
+    return (
+      <div className="flex flex-col items-center gap-4 py-20 text-center">
+        <span className="text-5xl">😅</span>
+        <p className="text-[14px] font-bold text-warm-900">Không tải được danh sách chờ duyệt</p>
+        <Button variant="outline" className="rounded-pill" onClick={() => refetch()}>
+          Thử lại
+        </Button>
+      </div>
+    );
+  }
+
+  // Empty state
+  if (pendingItems.length === 0) {
+    return (
+      <div className="flex flex-col items-center gap-4 py-20 text-center">
+        <span className="text-5xl">🎉</span>
+        <div>
+          <p className="text-[14px] font-bold text-warm-900">Không có ảnh chờ duyệt</p>
+          <p className="text-[13px] text-warm-600 mt-1">Tất cả ảnh đã được xử lý xong!</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Info banner */}
+      <div className="flex items-center gap-3 px-4 py-3 bg-orange-50 border border-orange-100 rounded-card-sm">
+        <Shield className="w-4 h-4 text-orange-500 flex-shrink-0" />
+        <p className="text-[12px] text-orange-700 font-semibold flex-1">
+          Đang dùng chế độ duyệt trước — chỉ ảnh được duyệt mới hiển thị trên album công khai.
+        </p>
+      </div>
+
+      {/* Bulk action bar */}
+      <div className="flex items-center justify-between">
+        <p className="text-[13px] font-bold text-warm-900">
+          {pendingItems.length} ảnh đang chờ
+        </p>
+        <div className="flex gap-2">
+          <Button
+            variant="outline"
+            className="rounded-pill h-9 border-error/30 text-error text-[12px] hover:bg-error/5"
+            onClick={handleRejectAll}
+          >
+            Từ chối tất cả
+          </Button>
+          <Button
+            variant="primary"
+            className="rounded-pill h-9 text-[12px]"
+            onClick={handleApproveAll}
+          >
+            Duyệt tất cả
+          </Button>
+        </div>
+      </div>
+
+      {/* Pending grid — 2 cols base, wider on larger screens */}
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+        {pendingItems.map(media => (
+          <PendingCard
+            key={media.id}
+            media={media}
+            onApprove={(id) => approveMedia.mutate(id)}
+            onReject={(id) => rejectMedia.mutate({ mediaId: id })}
+            isPending={approveMedia.isPending || rejectMedia.isPending}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}

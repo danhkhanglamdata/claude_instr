@@ -1,0 +1,247 @@
+# Phase 03 — Update OverviewTab (DigitalAlbumCard + PhotoWallCard)
+
+## Overview
+- **Priority**: High
+- **Status**: pending
+- **File**: `src/features/events/components/event-detail/OverviewTab.tsx`
+
+## Context Links
+- Phase 01: `phase-01-fix-simulation-guard.md`
+- Phase 02: `phase-02-extend-mobile-preview.md`
+- MobilePreview: `src/features/events/components/MobilePreview.tsx`
+- LiveSlideshow: `src/features/events/components/LiveSlideshow.tsx`
+- useMedia hook: `src/hooks/api/useMedia.ts` → `useEventMedia(eventId, filter)`
+
+## Architecture
+
+```
+OverviewTab({ event })
+  ├── useEventMedia(event.id, { moderation_status: 'approved' })
+  │    → page 1 only (≤ 20 items), filter image/* → photoUrls (max 6)
+  │    → all items → mediaItems (MediaItem[] for LiveSlideshow, max 10)
+  │
+  ├── DigitalAlbumCard({ event, photoUrls })
+  │    ├── Left: QR code + Download button
+  │    └── Right: MobilePreview cycling 5s landing ↔ 5s grid
+  │         (only cycles if photoUrls.length > 0)
+  │
+  └── PhotoWallCard({ event, mediaItems })
+       └── TV frame wrapper + LiveSlideshow(isPreview=true, initialMedia=mediaItems)
+```
+
+## Data Mapping
+
+```ts
+// Media (API) → MediaItem (LiveSlideshow)
+const toMediaItem = (m: Media): MediaItem => ({
+  id: m.id,
+  type: m.type === 'image' ? 'image' : m.type === 'video' ? 'video' : 'text',
+  url: m.r2_url,
+  content: m.content ?? undefined,
+  author: m.display_name || 'Khách mời',
+  timestamp: new Date(m.uploaded_at),
+});
+```
+
+## 1. OverviewTab — Lift data fetch
+
+```tsx
+import { useEventMedia } from '../../../../hooks/api/useMedia';
+import { Media } from '../../../../types';
+import { MediaItem } from '../../LiveSlideshow';
+
+export function OverviewTab({ event }: OverviewTabProps) {
+  const { data: mediaData } = useEventMedia(event.id, { moderation_status: 'approved' });
+  const allMedia: Media[] = mediaData?.pages[0]?.items ?? [];
+
+  // For MobilePreview grid: image URLs only, max 6
+  const photoUrls = allMedia
+    .filter(m => m.mime_type.startsWith('image/'))
+    .slice(0, 6)
+    .map(m => m.r2_url);
+
+  // For LiveSlideshow: all media types, max 10
+  const mediaItems: MediaItem[] = allMedia.slice(0, 10).map(toMediaItem);
+
+  return (
+    <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+      <DigitalAlbumCard event={event} photoUrls={photoUrls} />
+      <PhotoWallCard event={event} mediaItems={mediaItems} />
+    </div>
+  );
+}
+```
+
+## 2. DigitalAlbumCard — QR left + Phone right
+
+**New interface:**
+```ts
+function DigitalAlbumCard({ event, photoUrls }: { event: Event; photoUrls: string[] })
+```
+
+**Layout change:**
+- Top: URL bar + copy + Mở button (unchanged)
+- Bottom: `flex gap-6 items-start`
+  - Left (`flex-shrink-0`): QR + Download button (existing code, unchanged)
+  - Right (`flex-1`): MobilePreview + caption text
+
+**Cycling logic:**
+```tsx
+const [previewMode, setPreviewMode] = React.useState<'landing' | 'grid'>('landing');
+
+React.useEffect(() => {
+  if (photoUrls.length === 0) return; // no photos → stay on landing
+  const interval = setInterval(() => {
+    setPreviewMode(prev => prev === 'landing' ? 'grid' : 'landing');
+  }, 5000);
+  return () => clearInterval(interval);
+}, [photoUrls.length]);
+```
+
+**Phone mockup section:**
+```tsx
+<div className="flex-1 flex flex-col items-center gap-2">
+  <a href={guestUrl} target="_blank" rel="noreferrer" className="block">
+    <MobilePreview
+      title={event.title}
+      type={event.type}
+      date={event.date}
+      location={event.location}
+      coverImage={event.cover_image_url ?? undefined}
+      occasions={event.occasions?.map(o => o.name) ?? []}
+      description={event.description ?? undefined}
+      mode={previewMode}
+      isPublic={event.is_public}
+      backgrounds={event.settings?.album_backgrounds ?? []}
+      titleFontFamily={event.settings?.title_font_family}
+      joinButtonText={event.settings?.join_button_text}
+      joinButtonPatternId={event.settings?.join_button_pattern_id}
+      photos={photoUrls}
+    />
+  </a>
+  <p className="text-[10px] text-warm-400 font-medium">
+    Nhấn để vào sự kiện →
+  </p>
+</div>
+```
+
+**Full card layout sketch:**
+```tsx
+<div className="bg-white rounded-card border border-cream-200 shadow-card p-8 space-y-6">
+  {/* Header */}
+  <div> ... title + description ... </div>
+
+  {/* URL bar */}
+  <div className="flex gap-2"> ... link + copy + Mở ... </div>
+
+  {/* QR + Phone */}
+  <div className="flex gap-6 items-start justify-center">
+    {/* Left: QR */}
+    <div className="flex flex-col items-center gap-4 flex-shrink-0">
+      <div className="p-4 bg-white border-4 border-orange-500 rounded-card shadow-card">
+        <img src={qrApiUrl} className="w-40 h-40" alt="QR Album" loading="lazy" />
+      </div>
+      <a href={qrDownloadUrl} target="_blank" rel="noreferrer">
+        <Button variant="outline" size="sm" ...>Tải mã QR</Button>
+      </a>
+    </div>
+
+    {/* Right: Phone Preview */}
+    <div className="flex-1 flex flex-col items-center gap-2">
+      <a href={guestUrl} target="_blank" rel="noreferrer">
+        <MobilePreview ... mode={previewMode} photos={photoUrls} />
+      </a>
+      <p className="text-[10px] text-warm-400">Nhấn để vào sự kiện →</p>
+    </div>
+  </div>
+
+  {/* PIN section (unchanged) */}
+  {!event.is_public && event.access_password && ( ... )}
+</div>
+```
+
+**Note on PIN section:** Nếu event có PIN, section này vẫn nằm ở dưới cùng như hiện tại.
+
+## 3. PhotoWallCard — TV frame + LiveSlideshow
+
+**New interface:**
+```ts
+function PhotoWallCard({ event, mediaItems }: { event: Event; mediaItems: MediaItem[] })
+```
+
+**Replace** toàn bộ block `{/* Liveshow preview strip */}` (hiện là static cover image):
+
+```tsx
+{/* TV frame + LiveSlideshow preview */}
+<div className="hidden md:block">
+  {/* TV frame wrapper — giống LiveshowTab */}
+  <div className="relative rounded-[2rem] overflow-hidden border-[5px] border-stone-800 shadow-2xl bg-black aspect-video group">
+    <LiveSlideshow
+      eventTitle={event.title}
+      qrCodeUrl={null}          // không cần QR trong overview preview
+      initialMedia={mediaItems}
+      isPreview={true}
+      isStandalone={false}
+      showQrCode={false}
+      hideSideImages={false}
+      isTickerEnabled={false}   // ticker không cần trong preview nhỏ
+      layout="bento"
+      slideSpeed={4}
+    />
+
+    {/* Hover overlay — mở liveshow */}
+    <Link
+      to={`/liveshow/${event.id}`}
+      target="_blank"
+      rel="noreferrer"
+      className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-black/20"
+    >
+      <div className="flex items-center gap-2 bg-white/90 backdrop-blur-sm px-5 py-2.5 rounded-pill shadow-modal text-[13px] font-black text-warm-900">
+        <Play className="w-4 h-4 text-orange-500 fill-orange-500" />
+        Mở toàn màn hình
+      </div>
+    </Link>
+  </div>
+</div>
+```
+
+**Import thêm:**
+```tsx
+import { LiveSlideshow, MediaItem } from '../../LiveSlideshow';
+```
+
+**Remove** import `PLACEHOLDER_IMAGES` nếu không còn dùng sau refactor (check).
+
+## Implementation Steps
+
+1. Thêm imports: `useEventMedia`, `Media`, `LiveSlideshow`, `MediaItem`
+2. Viết helper `toMediaItem` function (đặt ngoài component, trong file)
+3. Update `OverviewTab`: thêm data fetch, truyền props xuống
+4. Update `DigitalAlbumCard` interface + layout (QR left + phone right)
+5. Thêm cycling `useEffect` vào `DigitalAlbumCard`
+6. Update `PhotoWallCard` interface + replace static preview với TV frame
+7. Xóa import không còn dùng (`PLACEHOLDER_IMAGES` nếu free)
+
+## Todo
+- [ ] Thêm imports cần thiết
+- [ ] Viết `toMediaItem` helper
+- [ ] `OverviewTab`: thêm `useEventMedia`, extract photoUrls + mediaItems
+- [ ] `DigitalAlbumCard`: new interface + flex layout
+- [ ] `DigitalAlbumCard`: cycling useEffect (5s)
+- [ ] `DigitalAlbumCard`: MobilePreview bên phải với `<a>` wrapper
+- [ ] `PhotoWallCard`: new interface
+- [ ] `PhotoWallCard`: TV frame + LiveSlideshow thay static preview
+- [ ] Kiểm tra unused imports
+
+## Success Criteria
+- DigitalAlbumCard: QR bên trái, phone mockup bên phải, cycling 5s
+- Khi event có ảnh approved: phone grid hiển thị ảnh thật
+- Khi event không có ảnh: phone chỉ show landing (không cycle)
+- PhotoWallCard: LiveSlideshow chạy với ảnh thật trong TV frame
+- PhotoWallCard: hover hiện "Mở toàn màn hình"
+- Không có fake Picsum ảnh inject vào preview sau 20s (Phase 01 fix)
+- Compile clean, không TypeScript errors
+
+## Risk
+- `OverviewTab.tsx` có thể vượt 200 LOC sau refactor → cân nhắc tách `DigitalAlbumCard` và `PhotoWallCard` thành file riêng nếu cần (check sau khi implement)
+- `LiveSlideshow` với `initialMedia=[]` phải handle gracefully — kiểm tra nếu `media[currentIndex]` undefined gây crash

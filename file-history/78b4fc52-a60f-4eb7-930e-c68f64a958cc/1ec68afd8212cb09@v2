@@ -1,0 +1,276 @@
+import React from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
+import { HostLayout } from '../../../../components/layout/HostLayout';
+import { useMyEvents } from '../../../../hooks/api/useEvents';
+import {
+  GripVertical, Plus, Trash2, Edit2,
+  Clock, MapPin, Save,
+} from 'lucide-react';
+import { cn } from '../../../../utils';
+import { Button } from '../../../../components/ui/Button';
+import { Badge } from '../../../../components/ui/Badge';
+import { Input } from '../../../../components/ui/Input';
+import { toast } from 'react-hot-toast';
+
+const OCCASION_STATUS_LABEL: Record<string, string> = {
+  active:   'Đang diễn ra',
+  past:     'Đã qua',
+  upcoming: 'Sắp tới',
+  hidden:   'Đang ẩn',
+};
+
+const OCCASION_STATUS_VARIANT: Record<string, 'success' | 'neutral' | 'primary'> = {
+  active:   'success',
+  past:     'neutral',
+  upcoming: 'primary',
+  hidden:   'neutral',
+};
+
+export default function EventSetup() {
+  const { id }              = useParams<{ id: string }>();
+  const navigate            = useNavigate();
+  const { data, isLoading } = useMyEvents();
+  const events              = data?.events ?? [];
+  const event               = events.find(e => e.id === id) ?? null;
+
+  const [occasions, setOccasions] = React.useState(event?.occasions ?? []);
+  const [isAdding, setIsAdding]   = React.useState(false);
+
+  // P0-4 fix: Loading/error states now use React Query pattern (no useEventStore with mock data)
+  if (isLoading) {
+    return (
+      <HostLayout>
+        <div className="max-w-4xl mx-auto px-4 py-6">
+          <div className="w-48 h-8 rounded-card-sm skeleton mb-8" />
+          <div className="space-y-3">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <div key={i} className="w-full h-24 rounded-card skeleton" />
+            ))}
+          </div>
+        </div>
+      </HostLayout>
+    );
+  }
+
+  if (!event) {
+    return (
+      <HostLayout>
+        <div className="flex flex-col items-center justify-center py-24 gap-4 text-center bg-cream-50 min-h-screen">
+          <span className="text-5xl">🔍</span>
+          <h2 className="text-heading-lg text-warm-900 font-bold">Không tìm thấy sự kiện</h2>
+          <Button
+            variant="ghost"
+            className="rounded-pill mt-2"
+            onClick={() => navigate('/dashboard')}
+          >
+            Quay lại Dashboard
+          </Button>
+        </div>
+      </HostLayout>
+    );
+  }
+
+  const handleSave = () => {
+    toast.success('Đã lưu cấu trúc sự kiện!');
+    navigate(`/events/${event.id}`);
+  };
+
+  return (
+    <HostLayout>
+      <div className="max-w-4xl mx-auto px-4 py-6">
+        {/* Page header */}
+        <div className="flex items-center justify-between mb-8">
+          <div>
+            <h1 className="text-heading-xl text-warm-900 font-[900] mb-1">Cài đặt dịp lễ</h1>
+            <p className="text-body-md text-warm-600">
+              Sắp xếp và tùy chỉnh các mốc thời gian trong sự kiện của bạn.
+            </p>
+          </div>
+          <Button
+            variant="primary"
+            className="rounded-pill"
+            leftIcon={<Save className="w-4 h-4" />}
+            onClick={handleSave}
+          >
+            Lưu thay đổi
+          </Button>
+        </div>
+
+        {/* Occasion list */}
+        <div className="space-y-3">
+          {occasions.map((occ) => (
+            <div
+              key={occ.id}
+              className="bg-white p-5 rounded-card border border-cream-200 shadow-card flex items-center gap-4 group hover:shadow-card-hover hover:border-orange-500/20 transition-all"
+            >
+              {/* Drag handle */}
+              <div className="cursor-grab text-warm-400 group-hover:text-orange-500 transition-colors flex-shrink-0">
+                <GripVertical className="w-5 h-5" />
+              </div>
+
+              {/* Icon */}
+              <div className="w-11 h-11 bg-orange-50 rounded-card-sm flex items-center justify-center text-xl flex-shrink-0 border border-orange-100">
+                {occ.icon}
+              </div>
+
+              {/* Meta */}
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 mb-1">
+                  <h3 className="font-bold text-[15px] text-warm-900 truncate">{occ.title}</h3>
+                  <Badge
+                    variant={OCCASION_STATUS_VARIANT[occ.status] ?? 'neutral'}
+                    className="text-[10px] flex-shrink-0"
+                  >
+                    {OCCASION_STATUS_LABEL[occ.status] ?? occ.status}
+                  </Badge>
+                </div>
+                <div className="flex items-center gap-4 text-[12px] text-warm-600">
+                  <span className="flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5 text-orange-500" />
+                    {occ.starts_at
+                      ? new Date(occ.starts_at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' })
+                      : 'Chưa đặt giờ'}
+                  </span>
+                  {occ.location && (
+                    <span className="flex items-center gap-1">
+                      <MapPin className="w-3.5 h-3.5 text-orange-500" />
+                      {occ.location}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Actions */}
+              <div className="flex items-center gap-1 flex-shrink-0">
+                <button
+                  className="p-2 hover:bg-cream-100 rounded-card-sm transition-colors text-warm-600 hover:text-warm-900"
+                  title="Chỉnh sửa"
+                  onClick={() => toast('Chỉnh sửa dịp lễ sắp có! 🛠️')}
+                >
+                  <Edit2 className="w-4 h-4" />
+                </button>
+                <button
+                  className="p-2 hover:bg-error/10 rounded-card-sm transition-colors text-warm-400 hover:text-error"
+                  title="Xoá"
+                  onClick={() => {
+                    setOccasions(prev => prev.filter(o => o.id !== occ.id));
+                    toast.success('Đã xoá dịp lễ.');
+                  }}
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          ))}
+
+          {/* Add new occasion button */}
+          <button
+            onClick={() => setIsAdding(true)}
+            className="w-full p-5 rounded-card border-2 border-dashed border-cream-200 text-warm-600 hover:border-orange-500 hover:text-orange-500 hover:bg-orange-50/30 transition-all flex items-center justify-center gap-2 font-bold text-[13px]"
+          >
+            <Plus className="w-4 h-4" />
+            Thêm dịp lễ mới
+          </button>
+        </div>
+      </div>
+
+      {/* Add occasion slide-out panel */}
+      {isAdding && (
+        <div className="fixed inset-0 z-[60] flex justify-end">
+          {/* Backdrop */}
+          <div
+            className="absolute inset-0 bg-warm-900/20 backdrop-blur-sm"
+            onClick={() => setIsAdding(false)}
+          />
+
+          {/* Panel */}
+          <div className="relative w-full max-w-md bg-white h-full shadow-2xl flex flex-col">
+            {/* Panel header */}
+            <div className="px-8 pt-8 pb-6 border-b border-cream-200">
+              <h2 className="text-heading-lg text-warm-900 font-bold">Thêm dịp lễ</h2>
+            </div>
+
+            {/* Form */}
+            <div className="flex-1 overflow-y-auto px-8 py-6 space-y-6">
+              <Input
+                label="Tên dịp lễ *"
+                placeholder="VD: Lễ cưới chính thức"
+                className="focus:ring-orange-500 focus:border-orange-500"
+              />
+
+              <div className="space-y-2">
+                <label className="text-[12px] font-bold text-warm-600 uppercase tracking-widest">
+                  Icon (Emoji)
+                </label>
+                <div className="flex gap-2">
+                  {['🎊', '💒', '💍', '🚗', '🏠'].map(emoji => (
+                    <button
+                      key={emoji}
+                      className="w-10 h-10 rounded-card-sm bg-cream-100 border border-cream-200 flex items-center justify-center text-xl hover:bg-orange-50 hover:border-orange-200 transition-colors"
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <Input label="Bắt đầu" type="datetime-local" />
+                <Input label="Kết thúc" type="datetime-local" />
+              </div>
+
+              <Input label="Địa điểm" placeholder="Nhập địa điểm tổ chức" />
+
+              {/* Fields section */}
+              <div className="pt-4 border-t border-cream-200 space-y-3">
+                <h4 className="text-[12px] font-black uppercase tracking-widest text-warm-600">
+                  Fields câu hỏi
+                </h4>
+                <div className="space-y-2">
+                  <div className="p-4 rounded-card-sm bg-cream-50 border border-cream-200 flex items-center justify-between">
+                    <span className="text-[13px] font-medium text-warm-900">Tên của bạn *</span>
+                    <Badge>Bắt buộc</Badge>
+                  </div>
+                  <div className="p-4 rounded-card-sm bg-cream-50 border border-cream-200 flex items-center justify-between">
+                    <span className="text-[13px] font-medium text-warm-900">Lời chúc</span>
+                    <Badge variant="neutral">Tùy chọn</Badge>
+                  </div>
+                  <Button
+                    variant="outline"
+                    className="w-full rounded-pill border-cream-200 text-warm-600"
+                    size="sm"
+                    leftIcon={<Plus className="w-4 h-4" />}
+                    onClick={() => toast('Thêm câu hỏi sắp có! 🛠️')}
+                  >
+                    Thêm câu hỏi
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            {/* Panel footer */}
+            <div className="px-8 py-6 border-t border-cream-200 flex gap-3">
+              <Button
+                variant="ghost"
+                className="flex-1 rounded-pill"
+                onClick={() => setIsAdding(false)}
+              >
+                Hủy
+              </Button>
+              <Button
+                variant="primary"
+                className="flex-1 rounded-pill"
+                onClick={() => {
+                  setIsAdding(false);
+                  toast.success('Đã thêm dịp lễ!');
+                }}
+              >
+                Thêm ngay
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </HostLayout>
+  );
+}

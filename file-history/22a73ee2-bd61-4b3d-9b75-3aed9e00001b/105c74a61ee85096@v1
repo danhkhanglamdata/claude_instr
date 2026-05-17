@@ -1,0 +1,178 @@
+import React from 'react';
+import { format, isValid, parse } from 'date-fns';
+import { vi } from 'date-fns/locale';
+import { DayPicker } from 'react-day-picker';
+import { Calendar as CalendarIcon, ChevronLeft, ChevronRight } from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
+import { cn } from '../../utils';
+
+// We need to import the basic styles or implement our own
+import 'react-day-picker/dist/style.css';
+
+interface DatePickerProps {
+  value?: string; // YYYY-MM-DD
+  onChange: (value: string) => void;
+  placeholder?: string;
+  className?: string;
+  disabled?: boolean;
+}
+
+export function DatePicker({ value, onChange, placeholder = 'Chọn ngày', className, disabled }: DatePickerProps) {
+  const [isOpen, setIsOpen] = React.useState(false);
+  const [inputValue, setInputValue] = React.useState(value ? format(parse(value, 'yyyy-MM-dd', new Date()), 'dd/MM/yyyy') : '');
+  const containerRef = React.useRef<HTMLDivElement>(null);
+
+  const selectedDate = value ? parse(value, 'yyyy-MM-dd', new Date()) : undefined;
+
+  // Sync input value with external value change
+  React.useEffect(() => {
+    if (value) {
+      const date = parse(value, 'yyyy-MM-dd', new Date());
+      if (isValid(date)) {
+        setInputValue(format(date, 'dd/MM/yyyy'));
+      }
+    } else {
+      setInputValue('');
+    }
+  }, [value]);
+
+  // Close when clicking outside
+  React.useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setIsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const handleSelect = (date: Date | undefined) => {
+    if (date && isValid(date)) {
+      onChange(format(date, 'yyyy-MM-dd'));
+      setIsOpen(false);
+    }
+  };
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = e.target.value;
+    setInputValue(val);
+
+    // Try to parse the date if it fits the format DD/MM/YYYY
+    if (val.length === 10) {
+      const parsedDate = parse(val, 'dd/MM/yyyy', new Date());
+      if (isValid(parsedDate)) {
+        onChange(format(parsedDate, 'yyyy-MM-dd'));
+      }
+    }
+  };
+
+  return (
+    <div className={cn("relative w-full", className)} ref={containerRef}>
+      <div className="relative">
+        <input
+          type="text"
+          disabled={disabled}
+          value={inputValue}
+          onChange={handleInputChange}
+          onFocus={() => setIsOpen(true)}
+          placeholder={placeholder}
+          className={cn(
+            "w-full h-11 bg-white border border-stone-200 rounded-xl px-4 font-bold text-sm flex items-center justify-between hover:border-stone-300 focus:border-primary transition-all outline-none shadow-sm text-stone-800",
+            disabled && "opacity-50 cursor-not-allowed",
+            isOpen && "border-primary ring-2 ring-primary/5"
+          )}
+        />
+        <CalendarIcon 
+          onClick={() => setIsOpen(!isOpen)}
+          className={cn("absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 transition-colors cursor-pointer", isOpen ? "text-primary" : "text-stone-300")} 
+        />
+      </div>
+
+      <AnimatePresence>
+        {isOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: 10, scale: 0.95 }}
+            animate={{ opacity: 1, y: 5, scale: 1 }}
+            exit={{ opacity: 0, y: 10, scale: 0.95 }}
+            className="absolute z-[100] mt-2 bg-white border border-stone-100 rounded-[2rem] shadow-2xl p-4 overflow-hidden origin-top-left"
+          >
+            <DayPicker
+              mode="single"
+              selected={selectedDate}
+              onSelect={handleSelect}
+              locale={vi}
+              showOutsideDays
+              className="rdp-custom"
+              classNames={{
+                months: "flex flex-col",
+                month: "space-y-4",
+                caption: "flex justify-center pt-1 relative items-center mb-4",
+                caption_label: "text-sm font-black text-stone-900 uppercase tracking-widest",
+                nav: "flex items-center",
+                nav_button: cn(
+                  "h-8 w-8 bg-transparent p-0 opacity-50 hover:opacity-100 transition-all rounded-lg flex items-center justify-center hover:bg-stone-50"
+                ),
+                nav_button_previous: "absolute left-1",
+                nav_button_next: "absolute right-1",
+                table: "w-full border-collapse space-y-1",
+                head_row: "flex mb-2",
+                head_cell: "text-stone-400 rounded-md w-9 font-bold text-[10px] uppercase tracking-tighter",
+                row: "flex w-full mt-1",
+                cell: "h-9 w-9 text-center text-sm p-0 relative focus-within:relative focus-within:z-20",
+                day: cn(
+                  "h-9 w-9 p-0 font-bold aria-selected:opacity-100 rounded-xl transition-all hover:bg-stone-50 text-stone-600"
+                ),
+                day_selected: "bg-primary text-white hover:bg-primary hover:text-white focus:bg-primary focus:text-white shadow-lg shadow-orange-200",
+                day_today: "text-primary bg-orange-50",
+                day_outside: "text-stone-300 opacity-50",
+                day_disabled: "text-stone-300 opacity-50",
+                day_range_middle: "aria-selected:bg-accent aria-selected:text-accent-foreground",
+                day_hidden: "invisible",
+              }}
+              footer={
+                <div className="flex items-center justify-between mt-4 pt-4 border-t border-stone-100">
+                  <button
+                    onClick={() => {
+                      onChange('');
+                      setIsOpen(false);
+                    }}
+                    className="text-[10px] font-black text-stone-400 hover:text-red-500 transition-colors uppercase tracking-widest"
+                  >
+                    Xoá
+                  </button>
+                  <button
+                    onClick={() => {
+                      handleSelect(new Date());
+                    }}
+                    className="text-[10px] font-black text-primary hover:text-orange-600 transition-colors uppercase tracking-widest"
+                  >
+                    Hôm nay
+                  </button>
+                </div>
+              }
+              components={{
+                Chevron: ({ orientation }) => {
+                  if (orientation === 'left') return <ChevronLeft className="h-4 w-4" />;
+                  return <ChevronRight className="h-4 w-4" />;
+                }
+              }}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <style dangerouslySetInnerHTML={{ __html: `
+        .rdp-custom {
+          margin: 0;
+        }
+        .rdp-day_selected:not([disabled]) { 
+          background-color: var(--color-primary) !important;
+        }
+        .rdp-button:hover:not([disabled]):not(.rdp-day_selected) {
+          background-color: #f5f5f4 !important;
+        }
+      `}} />
+    </div>
+  );
+}

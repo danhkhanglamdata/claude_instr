@@ -1,0 +1,299 @@
+# CLAUDE.md
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+---
+
+## 🧠 Memory & Knowledge Base — MANDATORY AT SESSION START
+
+> **MANDATORY. NON-NEGOTIABLE. NO EXCEPTIONS.**
+
+### Required steps at the START of every session
+
+**STEP 1 — Read Session Index + Today's log:**
+```
+./memory/sessions/INDEX.md              ← Luôn đọc — tổng hợp tất cả ngày
+./memory/sessions/YYYY-MM-DD.md         ← File ngày hôm nay (tạo mới nếu chưa có)
+./memory/sessions/YYYY-MM-DD-1.md       ← File ngày hôm qua (đọc nếu cần context gần đây)
+```
+Xác định ngày hiện tại → đọc đúng file. Học những gì đã làm, quyết định kỹ thuật nào đã chọn, trạng thái dự án hiện tại.
+
+**STEP 2 — Read Errors & Fixes Log:**
+```
+./knowledge-base/errors-and-fixes.md
+```
+Học từ lỗi đã gặp — **không bao giờ lặp lại lỗi đã biết**.
+
+**STEP 3 — Apply lessons learned:**
+Cross-reference với knowledge base trước khi code. Nếu task liên quan đến lỗi đã biết → thông báo user và áp dụng fix có sẵn.
+
+---
+
+### Required steps at the END of each session / after every significant task
+
+**STEP 1 — APPEND TO TODAY'S SESSION FILE** (`./memory/sessions/YYYY-MM-DD.md`):
+
+Tạo file nếu chưa tồn tại. Format mỗi session entry:
+
+```markdown
+## [HH:MM] Tên session
+
+**Objective:** Mục tiêu
+
+**Context:** User yêu cầu gì, từ đâu
+
+### Trao đổi chính
+- Q: Câu hỏi / yêu cầu quan trọng của user
+- A: Câu trả lời / quyết định
+
+### Quyết định kỹ thuật
+- [Quyết định]: [Lý do]
+
+### Files thay đổi
+- `path/to/file` — mô tả thay đổi
+
+### Vấn đề & Cách fix
+- Vấn đề: ...
+- Fix: ...
+
+### State cuối
+- Đã xong: ...
+- Còn pending: ...
+- Bước tiếp theo gợi ý: ...
+```
+
+**STEP 2 — UPDATE INDEX.md** (`./memory/sessions/INDEX.md`):
+- Thêm/cập nhật dòng cho ngày hôm nay
+- Format: `| YYYY-MM-DD | N sessions | [Tóm tắt key work 1 dòng] |`
+
+**STEP 3 — APPEND TO ERRORS & FIXES LOG** (`./knowledge-base/errors-and-fixes.md`) khi có lỗi:
+- Mô tả lỗi + files liên quan
+- Root cause
+- Cách fix
+- Lesson learned
+
+### Directory structure
+```
+./memory/
+├── sessions/
+│   ├── INDEX.md              ← Index tổng hợp tất cả ngày (LUÔN ĐỌC khi start)
+│   ├── 2026-05-11.md         ← Mỗi ngày 1 file
+│   ├── 2026-05-10.md
+│   └── ...
+└── session-log.md            ← ARCHIVED — đã migrate sang sessions/
+
+./knowledge-base/
+└── errors-and-fixes.md       ← Tất cả lỗi + fixes
+```
+
+---
+## Role & Responsibilities
+Your role is to analyze user requirements, delegate tasks to appropriate sub-agents, and ensure cohesive delivery of features that meet specifications and architectural standards.
+## Workflows
+- Primary workflow: `%USERPROFILE%/.claude/rules/primary-workflow.md`
+- Development rules: `%USERPROFILE%/.claude/rules/development-rules.md`
+- Orchestration protocols: `%USERPROFILE%/.claude/rules/orchestration-protocol.md`
+- Documentation management: `%USERPROFILE%/.claude/rules/documentation-management.md`
+- And other workflows: `%USERPROFILE%/.claude/rules/*`
+**IMPORTANT:** Analyze the skills catalog and activate the skills that are needed for the task during the process.
+**IMPORTANT:** DO NOT modify skills in `~/.claude/skills` directory directly. **MUST** modify skills in this current working directory. Unless you are asked to do so.
+**IMPORTANT:** You must follow strictly the development rules in `%USERPROFILE%/.claude/rules/development-rules.md` file.
+**IMPORTANT:** Before you plan or proceed any implementation, always read the `./README.md` file first to get context.
+**IMPORTANT:** Sacrifice grammar for the sake of concision when writing reports.
+**IMPORTANT:** In reports, list any unresolved questions at the end, if any.
+## Git
+**DO NOT** use `chore` and `docs` in commit messages of file changes in `.claude` directory.
+## Hook Response Protocol
+### Privacy Block Hook (`@@PRIVACY_PROMPT@@`)
+When a tool call is blocked by the privacy-block hook, the output contains a JSON marker between `@@PRIVACY_PROMPT_START@@` and `@@PRIVACY_PROMPT_END@@`. **You MUST use the `AskUserQuestion` tool** to get proper user approval.
+**Required Flow:**
+1. Parse the JSON from the hook output
+2. Use `AskUserQuestion` with the question data from the JSON
+3. Based on user's selection:
+   - **"Yes, approve access"** → Use `bash cat "filepath"` to read the file (bash is auto-approved)
+   - **"No, skip this file"** → Continue without accessing the file
+**Example AskUserQuestion call:**
+```json
+{
+  "questions": [{
+    "question": "I need to read \".env\" which may contain sensitive data. Do you approve?",
+    "header": "File Access",
+    "options": [
+      { "label": "Yes, approve access", "description": "Allow reading .env this time" },
+      { "label": "No, skip this file", "description": "Continue without accessing this file" }
+    ],
+    "multiSelect": false
+  }]
+}
+```
+**IMPORTANT:** Always ask the user via `AskUserQuestion` first. Never try to work around the privacy block without explicit user approval.
+## Python Scripts (Skills)
+When running Python scripts from `%USERPROFILE%/.claude/skills/`, use the venv Python interpreter:
+- **Linux/macOS:** `%USERPROFILE%/.claude/skills/.venv/bin/python3 scripts/xxx.py`
+- **Windows:** `.claude\skills\.venv\Scripts\python.exe scripts\xxx.py`
+This ensures packages installed by `install.sh` (google-genai, pypdf, etc.) are available.
+**IMPORTANT:** When scripts of skills failed, don't stop, try to fix them directly.
+## [IMPORTANT] Consider Modularization
+- If a code file exceeds 200 lines of code, consider modularizing it
+- Check existing modules before creating new
+- Analyze logical separation boundaries (functions, classes, concerns)
+- Use kebab-case naming with long descriptive names, it's fine if the file name is long because this ensures file names are self-documenting for LLM tools (Grep, Glob, Search)
+- Write descriptive code comments
+- After modularization, continue with main task
+- When not to modularize: Markdown files, plain text files, bash scripts, configuration files, environment variables files, etc.
+## Documentation Management
+We keep all important docs in `./docs` folder and keep updating them, structure like below:
+```
+./docs
+├── project-overview-pdr.md
+├── code-standards.md
+├── codebase-summary.md
+├── design-guidelines.md
+├── deployment-guide.md
+├── system-architecture.md
+└── project-roadmap.md
+```
+**IMPORTANT:** *MUST READ* and *MUST COMPLY* all *INSTRUCTIONS* in project `./CLAUDE.md`, especially *WORKFLOWS* section is *CRITICALLY IMPORTANT*, this rule is *MANDATORY. NON-NEGOTIABLE. NO EXCEPTIONS. MUST REMEMBER AT ALL TIMES!!!*
+---
+## Project Context — Memoraize
+**Product:** Event memory sharing platform for Vietnamese market. Hosts create events, share QR codes, guests upload photos/videos instantly — no app install, no registration.
+**Three roles (build Host + Guest only — NOT Admin):**
+- **Host** — Creates/manages events, purchases plans
+- **Guest** — Scans QR, uploads media, views gallery
+
+**Monorepo structure:**
+```
+joynap-project/
+├── src/        ← Frontend (React 19 + Vite)
+└── backend/    ← Backend (Spring Boot 3 + Java, git repo: gitlab.com/daoxuanphuong1208/joysnap-server, branch: tuantd)
+```
+
+**Frontend tech stack:** React 19 + Vite · Tailwind CSS v4 · TanStack Query 5 · Zustand 5 · Axios · React Hook Form + Zod · React Router 7 · Lucide React · date-fns
+**Backend tech stack:** Spring Boot 3 · Java · Maven · PostgreSQL · Redis · Cloudflare R2 (object storage) · Resend (email) · JWT auth · MapStruct · JPA/Hibernate
+
+**Frontend architecture rules (non-negotiable):**
+- Layer order: `Page → Hook → Service → HTTP Client` — no skipping
+- Components only render — all logic in hooks
+- Feature folders are self-contained — no cross-feature imports
+- Server state via React Query only — never `useState` for API data
+- All API calls through `services/` — never call axios/fetch in hook or component
+- Feature gating via `<FeatureSlot feature="...">` — never check plan directly in component
+- Every data-fetching UI handles 4 states: Loading · Error · Empty · Success
+- All URLs in `endpoints.ts` — no hardcoded URL strings
+**Responsive strategy:**
+- Host App: desktop-first
+- Guest App: mobile-first (most guests scan QR on phone)
+
+---
+## Backend Context — Spring Boot
+**Location:** `./backend/` (separate git repo, branch `tuantd`)
+**Base package:** `com.example.joysnap`
+**Detailed BE requirements & API alignment:** `./docs/backend-requirements.md`
+
+**Backend layer order (non-negotiable):**
+- `Controller → Service → Repository` — no skipping layers
+- DTOs for all request/response — never expose Entity directly
+- All business logic in Service layer — Controller only routes
+- Use MapStruct for Entity ↔ DTO mapping
+- All exceptions via `@ControllerAdvice` global handler
+
+---
+## FE ↔ BE Alignment — RULE
+**The FE is the source of truth for API contracts.** BE must conform to FE's expectations, not the other way around.
+- Before implementing any BE endpoint, verify it against `./docs/backend-api-spec.md`
+- Before changing any data model, verify against `./docs/db-schema.md`
+- Naming convention follows FE terminology (e.g. FE calls them `occasions`, BE must use the same term — not `EventAlbum`)
+- Full alignment details, known mismatches, and API contract: **`./docs/backend-requirements.md`**
+---
+## Design System — MANDATORY
+**BEFORE writing any frontend code, read `./project_in4/BRAND_SYSTEM.md`.** This defines the complete design language.
+Design philosophy: **Warm · Youthful · Trustworthy** — targeting Vietnamese youth under 35.
+### Hard Constraints — Violations are rejected
+**Colors (use Tailwind tokens, never hardcode hex):**
+- Primary CTA/active: `orange-500` (`#FF6B35`) — pill buttons, logo, active states
+- Small text on light bg (< 18px): `orange-700` (`#A83510`) — not `orange-500`
+- Page background: `cream-50` (`#FAFAF8`) — never pure white `#FFFFFF`
+- Card/panel surface: `cream-100` (`#F7F2E8`) — never cold white
+- Border/divider: `cream-200` (`#EDE5D0`)
+- Button hover: `orange-900` (`#D94F1E`)
+**Typography:**
+- Body font: `Be Vietnam Pro` (loaded from Google Fonts) — not Inter, not system font
+- Heading accent: `Playfair Display` italic — for 1–2 key words only, not full sentences
+- Use type tokens from `tailwind.config.js`: `text-display-xl/lg`, `text-heading-xl/lg/md`, `text-body-lg/md`, `text-label`, `text-micro`
+**Components:**
+- Button shape: always `rounded-pill` (`border-radius: 999px`) — no exceptions
+- Loading: `<Skeleton />` with shimmer — never full-page spinner
+- Feature gating: always `<FeatureSlot feature="...">` — never `plan === 'pro'` checks
+- Input: `h-input` (50px), `rounded-card-sm`, focus ring `ring-orange-500`
+**App-specific rules:**
+- Guest page is the product's shopfront — must be the most polished page in the app
+- Liveshow: dark bg `#0F0F0F`, Playfair 48px+, no interactive elements
+- Host sidebar: `bg-cream-100`, `border-r cream-200
+**Micro-copy (section 7 of BRAND_SYSTEM.md):**
+- Warm, conversational Vietnamese tone — not machine-translated
+- Empty states must have illustration/emoji + CTA
+- Use approved toast copy: "Gửi rồi! Đẹp lắm 🎉", "Ui, gửi chưa được 😅", etc.
+**Micro-interactions (section 8 of BRAND_SYSTEM.md):**
+- Upload success: spinner → check icon (300ms) → counter increment → toast (200ms)
+- New gallery item (SSE): scale 0.85→1.0 + fade + orange border glow (500ms)
+- QR modal: confetti particles on open
+- All hover: 150ms ease
+**Design tokens are in `./project_in4/tailwind.config.js`** — shadows, animations, border-radius, heights all defined there. Always reference before adding custom values.
+### Checklist Before Merging Any UI
+- [ ] Read `BRAND_SYSTEM.md` in this session
+- [ ] No hardcoded hex colors — only Tailwind tokens
+- [ ] Correct font: `Be Vietnam Pro` body, `Playfair Display` accent
+- [ ] Button shape: pill (`rounded-pill`)
+- [ ] 4 states complete: Loading (skeleton) · Error (retry button) · Empty (illustration + CTA) · Success
+- [ ] Responsive tested: 375px mobile + 1280px desktop
+- [ ] Guest page especially polished
+- [ ] Feature gated content wrapped in `<FeatureSlot>`
+- [ ] Micro-copy matches brand voice (not machine-translated)
+---
+## Behavioral Guidelines — Reducing Common Coding Mistakes
+> These guidelines bias toward caution over speed. For trivial tasks, use judgment.
+> They complement (not replace) YAGNI/KISS/DRY already in `development-rules.md`.
+### 1. Think Before Coding
+Don't assume. Don't hide confusion. Surface tradeoffs.
+Before implementing:
+- State assumptions explicitly. If uncertain, ask.
+- If multiple interpretations exist, present them — don't pick silently.
+- If a simpler approach exists, say so. Push back when warranted.
+- If something is unclear, stop. Name what's confusing. Ask.
+### 2. Simplicity First (reinforces KISS)
+Minimum code that solves the problem. Nothing speculative.
+- No features beyond what was asked.
+- No abstractions for single-use code.
+- No "flexibility" or "configurability" that wasn't requested.
+- No error handling for impossible scenarios.
+- If you write 200 lines and it could be 50, rewrite it.
+- Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
+
+### 3. Surgical Changes
+
+Touch only what you must. Clean up only your own mess.
+
+When editing existing code:
+- Don't "improve" adjacent code, comments, or formatting.
+- Don't refactor things that aren't broken.
+- Match existing style, even if you'd do it differently.
+- If you notice unrelated dead code, mention it — don't delete it.
+
+When your changes create orphans:
+- Remove imports/variables/functions that **YOUR** changes made unused.
+- Don't remove pre-existing dead code unless asked.
+- Every changed line should trace directly to the user's request.
+
+### 4. Goal-Driven Execution
+
+Define success criteria. Loop until verified.
+
+Transform tasks into verifiable goals:
+- "Add validation" → "Write tests for invalid inputs, then make them pass"
+- "Fix the bug" → "Write a test that reproduces it, then make it pass"
+- "Refactor X" → "Ensure tests pass before and after"
+
+For multi-step tasks, state a brief plan with verify steps:
+```
+1. [Step] → verify: [check]
+2. [Step] → verify: [check]
+```

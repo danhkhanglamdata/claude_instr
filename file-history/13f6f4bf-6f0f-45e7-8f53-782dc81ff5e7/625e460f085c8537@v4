@@ -1,0 +1,26 @@
+model = "o4-mini"
+approval_policy = "on-request"
+sandbox_mode = "workspace-write"
+hide_agent_reasoning = true
+notify = []
+
+[marketplaces.openai-bundled]
+last_updated = "2026-05-13T01:05:10Z"
+source_type = "local"
+source = '\\?\C:\Users\Admin\.codex\.tmp\bundled-marketplaces\openai-bundled'
+
+[windows]
+sandbox = "elevated"
+
+[projects.'c:\users\admin\joynap-project']
+trust_level = "trusted"
+
+[tui]
+status_line = ["model-with-reasoning", "current-dir", "context-used", "weekly-limit"]
+status_line_use_colors = true
+
+[tui.model_availability_nux]
+"gpt-5.5" = 4
+
+[mcp_servers.codebase-memory-mcp]
+command = "C:/Users/Admin/.local/bin/codebase-memory-mcp.exe"

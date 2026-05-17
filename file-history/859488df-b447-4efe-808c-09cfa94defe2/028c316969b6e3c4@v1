@@ -1,0 +1,517 @@
+import React from 'react';
+import { useParams, useSearchParams, Link } from 'react-router-dom';
+import { Calendar, MapPin, Heart, ChevronRight, Loader2, Camera } from 'lucide-react';
+import { motion } from 'motion/react';
+import { Button } from '../../../../components/ui/Button';
+import { Modal } from '../../../../components/ui/Modal';
+import { ImageLightbox } from '../../../../components/ui/ImageLightbox';
+import { Textarea } from '../../../../components/ui/Input';
+import { toast } from 'react-hot-toast';
+import { cn, formatDate } from '../../../../utils';
+import { useEventByShortCode } from '../../../../hooks/api/useEvents';
+import { Media } from '../../../../types';
+import { GuestJoinScreen } from './components/GuestJoinScreen';
+import { GuestEventHeader } from './components/GuestEventHeader';
+import { GuestGalleryView } from './components/GuestGalleryView';
+import { GuestUploadSheet } from './components/GuestUploadSheet';
+
+export default function EventPublic() {
+  const { code } = useParams<{ code: string }>();
+  const [searchParams] = useSearchParams();
+  const isPreviewMode = searchParams.get('preview') === 'true';
+
+  // ── Server state ──
+  const { data, isLoading, isError, refetch } = useEventByShortCode(code!);
+  const event = data?.event;
+
+  // ── Guest session (localStorage — intentional for guests, no auth required) ──
+  const [isAuthorized, setIsAuthorized] = React.useState(() => {
+    if (isPreviewMode) return true;
+    if (searchParams.get('reset') === 'true') return false;
+    return sessionStorage.getItem(`event_authorized_${code}`) === 'true';
+  });
+
+  const [hasJoined, setHasJoined] = React.useState(() => {
+    if (isPreviewMode) return false;
+    if (searchParams.get('reset') === 'true') return false;
+    return localStorage.getItem(`event_joined_${code}`) === 'true';
+  });
+
+  const [guestName, setGuestName] = React.useState(
+    () => localStorage.getItem(`guest_name_${code}`) || ''
+  );
+
+  // Sync authorization when event data arrives
+  React.useEffect(() => {
+    if (!event) return;
+    if (isPreviewMode || event.is_public) {
+      setIsAuthorized(true);
+    } else {
+      setIsAuthorized(sessionStorage.getItem(`event_authorized_${code}`) === 'true');
+    }
+  }, [event, isPreviewMode, code]);
+
+  // ── UI state ──
+  const [activeOccasionId, setActiveOccasionId] = React.useState<string | undefined>();
+  const [currentBgIndex, setCurrentBgIndex] = React.useState(0);
+  const [isUploadOpen, setIsUploadOpen] = React.useState(false);
+  const [uploadInitialType, setUploadInitialType] = React.useState<'media' | 'text'>('media');
+  const [isAnonModalOpen, setIsAnonModalOpen] = React.useState(false);
+  const [anonText, setAnonText] = React.useState('');
+  const [isInfoOpen, setIsInfoOpen] = React.useState(false);
+  const [lightboxOpen, setLightboxOpen] = React.useState(false);
+  const [lightboxIndex, setLightboxIndex] = React.useState(0);
+  const [lightboxMedia, setLightboxMedia] = React.useState<Media[]>([]);
+
+  // Set first occasion once event loads
+  React.useEffect(() => {
+    if (event?.occasions?.[0]?.id && !activeOccasionId) {
+      setActiveOccasionId(event.occasions[0].id);
+    }
+  }, [event, activeOccasionId]);
+
+  // Background slideshow rotation (hero header)
+  const backgrounds = React.useMemo(() => {
+    if (!event) return [];
+    return event.settings?.album_backgrounds?.length
+      ? event.settings.album_backgrounds
+      : [event.cover_image_url].filter(Boolean) as string[];
+  }, [event]);
+
+  React.useEffect(() => {
+    if (backgrounds.length <= 1) return;
+    const interval = setInterval(() => {
+      setCurrentBgIndex(prev => (prev + 1) % backgrounds.length);
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [backgrounds]);
+
+  // ── Handlers ──
+  const handleJoin = (name: string) => {
+    localStorage.setItem(`event_joined_${code}`, 'true');
+    localStorage.setItem(`guest_name_${code}`, name);
+    setGuestName(name);
+    setHasJoined(true);
+    toast.success(`Chào mừng ${name}! 👋`);
+  };
+
+  const openUpload = (type: 'media' | 'text' = 'media') => {
+    setUploadInitialType(type);
+    setIsUploadOpen(true);
+  };
+
+  const handleMediaClick = (index: number, mediaList: Media[]) => {
+    setLightboxMedia(mediaList);
+    setLightboxIndex(index);
+    setLightboxOpen(true);
+  };
+
+  // ── Loading state ──
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-cream-50 flex flex-col">
+        {/* 3 skeleton shapes */}
+        <div className="h-[60vh] skeleton" />
+        <div className="p-6 space-y-4 max-w-2xl mx-auto w-full">
+          <div className="h-10 skeleton rounded-card" />
+          <div className="grid grid-cols-3 gap-[2px]">
+            {Array.from({ length: 9 }).map((_, i) => (
+              <div key={i} className="aspect-square skeleton" />
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Error state ──
+  if (isError) {
+    return (
+      <div className="min-h-screen bg-cream-50 flex flex-col items-center justify-center p-6 text-center">
+        <div className="w-20 h-20 bg-error-light rounded-full flex items-center justify-center mb-6">
+          <Calendar className="w-10 h-10 text-error" />
+        </div>
+        <h2 className="text-heading-lg text-warm-900 mb-2">Không tải được sự kiện</h2>
+        <p className="text-body-md text-warm-600 mb-8">
+          Vui lòng kiểm tra kết nối và thử lại.
+        </p>
+        <Button onClick={() => refetch()} className="rounded-pill">
+          Thử lại
+        </Button>
+      </div>
+    );
+  }
+
+  // ── Not found ──
+  if (!event) {
+    return (
+      <div className="min-h-screen bg-cream-50 flex flex-col items-center justify-center p-6 text-center">
+        <div className="w-20 h-20 bg-cream-100 rounded-full flex items-center justify-center mb-6">
+          <Calendar className="w-10 h-10 text-warm-400" />
+        </div>
+        <h2 className="text-heading-lg text-warm-900 mb-2">Sự kiện không tồn tại</h2>
+        <p className="text-body-md text-warm-600 mb-8">
+          Vui lòng kiểm tra lại đường dẫn hoặc mã QR của bạn.
+        </p>
+        <Button onClick={() => (window.location.href = '/')} className="rounded-pill">
+          Quay lại trang chủ
+        </Button>
+      </div>
+    );
+  }
+
+  // ── Pin protection ──
+  if (!isAuthorized) {
+    return (
+      <PinScreen
+        expectedPin={event.access_password || '1234'}
+        onSuccess={() => {
+          sessionStorage.setItem(`event_authorized_${code}`, 'true');
+          setIsAuthorized(true);
+        }}
+        eventTitle={event.title}
+        coverImage={event.cover_image_url || backgrounds[0] || ''}
+      />
+    );
+  }
+
+  // ── Join screen ──
+  if (!hasJoined) {
+    return <GuestJoinScreen event={event} onJoin={handleJoin} />;
+  }
+
+  const activeOccasion = event.occasions.find(o => o.id === activeOccasionId);
+
+  const eventTypeLabels: Record<string, string> = {
+    wedding: 'Đám cưới',
+    conference: 'Hội nghị',
+    yearbook: 'Kỷ yếu',
+    birthday: 'Sinh nhật',
+    custom: 'Sự kiện khác',
+  };
+
+  // ── Main gallery view ──
+  return (
+    <div className="min-h-screen bg-cream-50 pb-24 md:pb-0">
+      {/* Hero header */}
+      <GuestEventHeader
+        event={event}
+        currentBgIndex={currentBgIndex}
+        onInfoOpen={() => setIsInfoOpen(true)}
+        onUploadMedia={() => openUpload('media')}
+        onAnonMessage={() => setIsAnonModalOpen(true)}
+      />
+
+      {/* Gallery — tabs + media grid */}
+      {activeOccasionId && (
+        <GuestGalleryView
+          event={event}
+          activeOccasionId={activeOccasionId}
+          onOccasionChange={setActiveOccasionId}
+          onMediaClick={handleMediaClick}
+          onUpload={() => openUpload('media')}
+          guestName={guestName}
+        />
+      )}
+
+      {/* Floating upload FAB (desktop) */}
+      <div className="fixed bottom-10 left-1/2 -translate-x-1/2 z-40">
+        <motion.button
+          whileHover={{ scale: 1.05 }}
+          whileTap={{ scale: 0.95 }}
+          onClick={() => openUpload('media')}
+          className="hidden md:flex bg-orange-500 text-white px-8 h-14 rounded-pill shadow-2xl shadow-orange-500/40 text-sm font-black uppercase tracking-widest items-center gap-3 hover:bg-orange-900 transition-all"
+        >
+          <Camera className="w-5 h-5" />
+          Chia sẻ khoảnh khắc của bạn
+        </motion.button>
+      </div>
+
+      {/* Upload bottom sheet */}
+      <GuestUploadSheet
+        event={event}
+        occasionId={activeOccasionId || ''}
+        occasionTitle={activeOccasion?.title || ''}
+        guestName={guestName}
+        isOpen={isUploadOpen}
+        initialType={uploadInitialType}
+        onClose={() => setIsUploadOpen(false)}
+        onSuccess={() => {
+          // Optionally invalidate media query here in the future
+        }}
+      />
+
+      {/* Anonymous message modal */}
+      <Modal
+        isOpen={isAnonModalOpen}
+        onClose={() => setIsAnonModalOpen(false)}
+        title="Nhắn ẩn danh"
+        isBottomSheet
+      >
+        <div className="space-y-6 py-6">
+          <div className="space-y-1.5">
+            <label className="text-[10px] font-black text-warm-400 uppercase tracking-widest ml-1 block">
+              Thông điệp ẩn danh
+            </label>
+            <Textarea
+              value={anonText}
+              onChange={e => setAnonText(e.target.value)}
+              placeholder="Hãy gửi những lời nhắn nhủ bí mật..."
+              className="h-40 text-sm border-cream-200 focus:border-orange-500/30"
+            />
+            <p className="text-[10px] text-warm-400 italic">
+              Nội dung này sẽ được gửi ẩn danh tới chủ tiệc.
+            </p>
+          </div>
+          <Button
+            onClick={() => {
+              // TODO: wire anonymous text to GuestUploadSheet with isAnonymous=true
+              toast.success('Gửi rồi! Đẹp lắm 🎉');
+              setAnonText('');
+              setIsAnonModalOpen(false);
+            }}
+            disabled={!anonText.trim()}
+            className="w-full h-14 text-sm font-black uppercase tracking-widest rounded-card shadow-btn-primary"
+          >
+            Gửi đi ngay →
+          </Button>
+        </div>
+      </Modal>
+
+      {/* Event info modal */}
+      <Modal
+        isOpen={isInfoOpen}
+        onClose={() => setIsInfoOpen(false)}
+        title="Thông tin sự kiện"
+      >
+        <div className="space-y-6 py-4">
+          <div className="flex items-center gap-4 p-4 bg-orange-50 rounded-card border border-orange-100">
+            <div className="w-12 h-12 bg-white rounded-card-sm shadow-sm flex items-center justify-center text-orange-500">
+              <Heart className="w-6 h-6 fill-orange-500" />
+            </div>
+            <div>
+              <p className="text-[10px] font-black text-orange-700 uppercase tracking-widest">
+                Sự kiện
+              </p>
+              <h3 className="text-heading-md text-warm-900 leading-tight">{event.title}</h3>
+            </div>
+          </div>
+
+          <div className="space-y-5 px-1">
+            {event.subtitle && (
+              <div className="space-y-1">
+                <p className="text-[10px] font-black text-warm-400 uppercase tracking-widest">
+                  Mô tả
+                </p>
+                <p className="text-warm-600 text-sm font-medium leading-relaxed italic border-l-2 border-cream-200 pl-3">
+                  &ldquo;{event.subtitle}&rdquo;
+                </p>
+              </div>
+            )}
+            <div className="grid grid-cols-1 gap-4">
+              {event.starts_at && (
+                <div className="flex items-start gap-3">
+                  <div className="w-8 h-8 rounded-card-sm bg-cream-100 flex items-center justify-center text-warm-400 shrink-0">
+                    <Calendar className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-black text-warm-400 uppercase tracking-widest leading-none mb-1">
+                      Thời gian
+                    </p>
+                    <p className="text-warm-900 text-sm font-bold">{formatDate(event.starts_at)}</p>
+                  </div>
+                </div>
+              )}
+              {event.location && (
+                <div className="flex items-start gap-3">
+                  <div className="w-8 h-8 rounded-card-sm bg-cream-100 flex items-center justify-center text-warm-400 shrink-0">
+                    <MapPin className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-black text-warm-400 uppercase tracking-widest leading-none mb-1">
+                      Địa điểm
+                    </p>
+                    <p className="text-warm-900 text-sm font-bold leading-snug">{event.location}</p>
+                  </div>
+                </div>
+              )}
+              {event.event_type && (
+                <div className="flex items-start gap-3">
+                  <div className="w-8 h-8 rounded-card-sm bg-cream-100 flex items-center justify-center text-warm-400 shrink-0">
+                    <ChevronRight className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-black text-warm-400 uppercase tracking-widest leading-none mb-1">
+                      Thể loại
+                    </p>
+                    <p className="text-warm-900 text-sm font-bold">
+                      {eventTypeLabels[event.event_type] || event.event_type}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <Button
+            onClick={() => setIsInfoOpen(false)}
+            variant="secondary"
+            className="w-full h-12 rounded-card-sm font-black uppercase text-xs tracking-widest"
+          >
+            Đóng
+          </Button>
+        </div>
+      </Modal>
+
+      {/* Lightbox */}
+      <ImageLightbox
+        isOpen={lightboxOpen}
+        onClose={() => setLightboxOpen(false)}
+        images={lightboxMedia.map(m => ({
+          url: m.r2_url,
+          uploader: m.display_name || 'Khách mời',
+          caption: m.caption,
+          isTextOnly: m.mime_type === 'text/plain',
+        }))}
+        currentIndex={lightboxIndex}
+        onNavigate={setLightboxIndex}
+      />
+    </div>
+  );
+}
+
+// ── PinScreen — kept as local component (unchanged logic) ────────────────────
+
+function PinScreen({
+  expectedPin,
+  onSuccess,
+  eventTitle,
+  coverImage,
+}: {
+  expectedPin: string;
+  onSuccess: () => void;
+  eventTitle: string;
+  coverImage: string;
+}) {
+  const [pin, setPin] = React.useState(['', '', '', '']);
+  const [isError, setIsError] = React.useState(false);
+  const [isVerifying, setIsVerifying] = React.useState(false);
+  const inputRefs = [
+    React.useRef<HTMLInputElement>(null),
+    React.useRef<HTMLInputElement>(null),
+    React.useRef<HTMLInputElement>(null),
+    React.useRef<HTMLInputElement>(null),
+  ];
+
+  const verifyPin = (entered: string) => {
+    setIsVerifying(true);
+    setTimeout(() => {
+      if (entered === expectedPin) {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        onSuccess();
+      } else {
+        setIsError(true);
+        setPin(['', '', '', '']);
+        inputRefs[0].current?.focus();
+        toast.error('Mã truy cập không chính xác', { id: 'pin-error' });
+      }
+      setIsVerifying(false);
+    }, 600);
+  };
+
+  const handleInput = (index: number, value: string) => {
+    if (value.length > 1) value = value[value.length - 1];
+    if (!/^[a-zA-Z0-9]*$/.test(value)) return;
+    setIsError(false);
+    const next = [...pin];
+    next[index] = value;
+    setPin(next);
+    if (value && index < 3) inputRefs[index + 1].current?.focus();
+    if (next.every(k => k !== '') && next.length === 4) verifyPin(next.join(''));
+  };
+
+  const handleKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Backspace' && !pin[index] && index > 0) {
+      inputRefs[index - 1].current?.focus();
+    }
+  };
+
+  return (
+    <div className="min-h-screen relative flex flex-col bg-stone-950 items-center justify-center p-6 overflow-hidden">
+      <div className="absolute inset-0 z-0">
+        <img
+          src={coverImage}
+          className="w-full h-full object-cover opacity-30 blur-sm scale-110"
+          alt=""
+          referrerPolicy="no-referrer"
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-stone-950/80 via-stone-950/40 to-stone-950/90" />
+      </div>
+
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="relative z-10 w-full max-w-sm space-y-12 text-center"
+      >
+        <div className="space-y-1">
+          <h2 className="text-white text-3xl font-black tracking-tight">{eventTitle}</h2>
+          <p className="text-stone-400 text-[10px] font-black uppercase tracking-[0.25em]">
+            Vui lòng nhập mã PIN
+          </p>
+        </div>
+
+        <div className="space-y-6">
+          <p className="text-stone-300 text-sm font-medium">
+            Sự kiện này được bảo vệ. Hãy nhập mã để tiếp tục.
+          </p>
+          <div className="flex justify-center gap-3">
+            {pin.map((digit, i) => (
+              <input
+                key={i}
+                ref={inputRefs[i]}
+                type="text"
+                maxLength={1}
+                value={digit}
+                autoFocus={i === 0}
+                onChange={e => handleInput(i, e.target.value)}
+                onKeyDown={e => handleKeyDown(i, e)}
+                disabled={isVerifying}
+                className={cn(
+                  'w-14 h-16 bg-white/10 backdrop-blur-md border-[1.5px] rounded-2xl text-center text-2xl font-black text-white focus:bg-white/20 focus:border-orange-500 transition-all outline-none caret-transparent',
+                  isError
+                    ? 'border-red-500 bg-red-500/10 text-red-500 shadow-[0_0_15px_rgba(239,68,68,0.3)]'
+                    : 'border-white/20'
+                )}
+              />
+            ))}
+          </div>
+          {isVerifying ? (
+            <div className="flex items-center justify-center gap-2 text-orange-500 font-bold text-xs">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>Đang kiểm tra mã...</span>
+            </div>
+          ) : isError ? (
+            <motion.p
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              className="text-red-500 text-xs font-black uppercase tracking-widest"
+            >
+              Sai mã! Thử lại nhé
+            </motion.p>
+          ) : (
+            <div className="h-4" />
+          )}
+        </div>
+
+        <div className="pt-10">
+          <Link
+            to="/"
+            className="text-stone-500 text-[10px] font-black uppercase tracking-[0.2em] hover:text-white transition-colors"
+          >
+            Quay lại trang chủ
+          </Link>
+        </div>
+      </motion.div>
+    </div>
+  );
+}

@@ -1,0 +1,337 @@
+import React from 'react';
+import { motion } from 'motion/react';
+import { cn } from '../../../utils';
+import {
+  Heart,
+  Calendar,
+  MapPin,
+  Camera,
+} from 'lucide-react';
+import { PLACEHOLDER_IMAGES } from '../../../config/external-urls';
+import {
+  getJoinButtonPattern,
+  JOIN_BUTTON_TEXT_DEFAULT,
+} from '../../../config/join-button-pattern-presets';
+
+interface MobilePreviewProps {
+  title: string;
+  type: string;
+  date: string;
+  location?: string;
+  coverImage?: string;
+  occasions: string[];
+  description?: string;
+  mode?: 'landing' | 'grid';
+  isPublic?: boolean;
+  accessPin?: string;
+  showThankYouPopup?: boolean;
+  thankYouMessage?: string;
+  onClosePopup?: () => void;
+  backgrounds?: string[];
+  titleFontFamily?: string;
+  joinButtonText?: string;
+  joinButtonPatternId?: string;
+  // Real approved photos for grid mode (max 6)
+  photos?: string[];
+  // Stats (unused in preview but kept for API compat)
+  guestCount?: number;
+  photoCount?: number;
+  lastUploader?: string;
+  lastUploadTime?: string;
+  onlineCount?: number;
+}
+
+/** Map event type key → Vietnamese display label */
+const EVENT_TYPE_LABEL: Record<string, string> = {
+  wedding: 'Đám cưới',
+  birthday: 'Sinh nhật',
+  party: 'Tiệc tùng',
+  conference: 'Hội nghị',
+  corporate: 'Sự kiện doanh nghiệp',
+  travel: 'Du lịch',
+  yearbook: 'Kỉ yếu',
+  other: 'Khác',
+};
+
+export const MobilePreview: React.FC<MobilePreviewProps> = ({
+  title,
+  type,
+  date,
+  location,
+  coverImage,
+  occasions,
+  description,
+  mode,
+  isPublic = true,
+  accessPin = '1234',
+  showThankYouPopup,
+  thankYouMessage,
+  onClosePopup,
+  backgrounds = [],
+  titleFontFamily,
+  joinButtonText = JOIN_BUTTON_TEXT_DEFAULT,
+  joinButtonPatternId,
+  photos = [],
+}) => {
+  const [activeTab, setActiveTab] = React.useState(0);
+  const [currentBgIndex, setCurrentBgIndex] = React.useState(0);
+  const [isUnlocked, setIsUnlocked] = React.useState(isPublic);
+
+  // Sync unlock state khi host thay đổi privacy setting
+  React.useEffect(() => {
+    setIsUnlocked(isPublic);
+  }, [isPublic]);
+
+  // Rotate background slideshow (nếu có nhiều ảnh)
+  React.useEffect(() => {
+    if (backgrounds.length <= 1) {
+      setCurrentBgIndex(0);
+      return;
+    }
+    setCurrentBgIndex(backgrounds.length - 1);
+    const interval = setInterval(() => {
+      setCurrentBgIndex((prev) => (prev + 1) % backgrounds.length);
+    }, 1500);
+    return () => clearInterval(interval);
+  }, [backgrounds]);
+
+  // Ảnh nền hiện tại: grid mode dùng backgrounds[], landing mode dùng coverImage
+  const currentBg =
+    mode === 'grid' && backgrounds.length > 0
+      ? backgrounds[currentBgIndex]
+      : coverImage || `${PLACEHOLDER_IMAGES.PICSUM}/seed/preview/800/600`;
+
+  // Format ngày thành DD.MM.YYYY — khớp với GuestJoinScreen
+  const formatDate = (dateStr: string) => {
+    if (!dateStr) return '';
+    try {
+      const d = new Date(dateStr);
+      const day = d.getDate().toString().padStart(2, '0');
+      const month = (d.getMonth() + 1).toString().padStart(2, '0');
+      return `${day}.${month}.${d.getFullYear()}`;
+    } catch {
+      return dateStr;
+    }
+  };
+
+  // Label loại sự kiện (đầy đủ 7 loại — khớp với GuestJoinScreen)
+  const typeLabel = EVENT_TYPE_LABEL[type] ?? null;
+  const joinButtonPattern = getJoinButtonPattern(joinButtonPatternId);
+
+  return (
+    <div className="relative w-[300px] h-[600px] bg-stone-950 rounded-[2.5rem] border-[6px] border-stone-800 overflow-hidden flex flex-col ring-1 ring-stone-900/5 text-white shadow-2xl">
+      {/* Notch camera */}
+      <div className="absolute top-3 left-1/2 -translate-x-1/2 w-2 h-2 bg-stone-800 rounded-full z-50 ring-2 ring-stone-900/10" />
+
+      {/* ── Thank You Popup Overlay ── */}
+      {showThankYouPopup && (
+        <div className="absolute inset-0 z-[60] flex items-center justify-center p-6 bg-black/40 backdrop-blur-sm">
+          <motion.div
+            initial={{ opacity: 0, scale: 0.9 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.9 }}
+            className="bg-white rounded-2xl p-5 text-center shadow-2xl flex flex-col w-full max-w-[250px] h-[260px]"
+          >
+            <div className="w-12 h-12 shrink-0 bg-orange-100 rounded-full flex items-center justify-center mx-auto text-orange-500 mb-3">
+              <Heart className="w-6 h-6 fill-current" />
+            </div>
+            <h3 className="text-stone-900 font-bold text-sm mb-2 shrink-0">Cảm ơn bạn!</h3>
+            <div className="flex-1 overflow-y-auto hide-scrollbar mb-3">
+              <p className="text-stone-500 text-[10px] leading-relaxed break-words whitespace-pre-wrap">
+                {thankYouMessage || 'Cảm ơn bạn đã tham gia và chia sẻ những khoảnh khắc tuyệt vời!'}
+              </p>
+            </div>
+            <button
+              onClick={onClosePopup}
+              className="w-full shrink-0 bg-orange-500 text-white py-2 rounded-xl text-[10px] font-bold mt-auto"
+            >
+              Đóng
+            </button>
+          </motion.div>
+        </div>
+      )}
+
+      {/* ── Main Content ── */}
+      <div className="flex-1 overflow-y-auto hide-scrollbar relative">
+
+        {mode === 'landing' ? (
+          /* ══════════════════════════════════════
+             MẶT TRƯỚC full-bleed — khớp GuestJoinScreen
+             Ảnh bìa phủ toàn phone frame (600px)
+             Content overlay ở bottom: title → subtitle → date/location → CTA
+             ══════════════════════════════════════ */
+          <div className="relative w-full h-full overflow-hidden">
+
+            {/* Instant swap — no crossfade (khớp GuestJoinScreen) */}
+            <img
+              src={currentBg}
+              className="absolute inset-0 w-full h-full object-cover"
+              alt=""
+              referrerPolicy="no-referrer"
+            />
+
+            {/* Gradient scrim: tối dưới → sáng trên (khớp GuestJoinScreen) */}
+            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-black/15" />
+
+            {/* Badge loại sự kiện — top-left */}
+            {typeLabel && (
+              <div className="absolute top-4 left-4 z-10 bg-black/40 backdrop-blur-md px-2.5 py-1 rounded-full border border-white/10">
+                <span className="text-[8px] font-bold text-white tracking-widest uppercase">
+                  {typeLabel}
+                </span>
+              </div>
+            )}
+
+            {/* Info block — sát badge loại sự kiện (top-[10%] = 60px từ trên trong frame 600px)
+                Tách riêng khỏi CTA button để button luôn bám đáy */}
+            <div className="absolute top-[10%] left-0 right-0 z-10 px-4 flex flex-col gap-2">
+
+              {/* 1. Tên sự kiện — break-words để tự xuống dòng kể cả khi không có khoảng trắng */}
+              {title ? (
+                  <h1
+                    className="text-white font-bold leading-[1.15] tracking-wide break-words"
+                    style={{ fontFamily: titleFontFamily || "'Playfair Display', serif", fontStyle: 'italic', fontSize: '28px' }}
+                  >
+                    {title}
+                  </h1>
+                ) : null}
+
+              {/* 2. Subtitle — chỉ hiện khi có */}
+              {description && (
+                <p className="text-white/80 text-[10px] leading-[1.6] italic font-medium break-words">
+                  &ldquo;{description}&rdquo;
+                </p>
+              )}
+
+              {/* 3. Ngày + Địa điểm */}
+              <div className="flex flex-col gap-1 mt-0.5">
+                {date && (
+                  <div className="flex items-center gap-1.5 text-white/75">
+                    <Calendar className="w-3 h-3 shrink-0" />
+                    <span className="text-[9px] font-medium tracking-wide">{formatDate(date)}</span>
+                  </div>
+                )}
+                {location && (
+                  <div className="flex items-center gap-1.5 text-white/75">
+                    <MapPin className="w-3 h-3 shrink-0" />
+                    <span className="text-[9px] font-medium tracking-wide">{location}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* CTA button — bám đáy, tách riêng khỏi info block */}
+            <div className="absolute bottom-0 left-0 right-0 z-10 px-4 pb-5">
+              <button
+                className={cn(
+                  'w-full min-h-[46px] px-4 py-3 rounded-pill font-extrabold text-[12px] leading-snug text-center whitespace-normal break-words shadow-[0_4px_12px_-2px_rgba(255,107,53,0.4)] active:scale-[0.98] transition-all',
+                  joinButtonPattern.textClassName,
+                )}
+                style={{
+                  ...joinButtonPattern.style,
+                  textShadow: '0 2px 5px rgba(28, 25, 23, 0.72), 0 0 1px rgba(28, 25, 23, 0.9)',
+                }}
+              >
+                {joinButtonText || JOIN_BUTTON_TEXT_DEFAULT}
+              </button>
+            </div>
+          </div>
+
+        ) : (
+          /* ══════════════════════════════════════
+             MẶT SAU — khớp với GuestEventHeader + GuestGalleryView
+             ══════════════════════════════════════ */
+          <div className="h-full flex flex-col bg-white">
+
+            {/* Cover image — h-[70%] khớp h-[70vh] thật */}
+            <div className="relative h-[70%] shrink-0 overflow-hidden">
+              {/* Instant swap — no crossfade */}
+              <img
+                src={currentBg}
+                className="absolute inset-0 w-full h-full object-cover"
+                alt=""
+                referrerPolicy="no-referrer"
+              />
+              {/* Gradient từ trên xuống — khớp GuestEventHeader */}
+              <div className="absolute inset-0 bg-gradient-to-t from-black/15 via-black/10 to-black/75" />
+
+              {/* Title + CTA bên trong cover — như GuestEventHeader */}
+              <div className="absolute bottom-6 left-4 right-4 z-20 flex flex-col gap-3">
+                <h1
+                  className="text-white font-bold leading-[1.15] break-words"
+                  style={{
+                    fontFamily: 'Playfair Display, serif',
+                    fontStyle: 'italic',
+                    fontSize: '28px', // 28px cho frame 300px — 36px sẽ chiếm 3 dòng thay vì 2
+                  }}
+                >
+                  {title || null}
+                </h1>
+
+                {/* Nút upload nằm trong cover — như GuestEventHeader */}
+                <button className="w-full bg-orange-500 text-white py-3 rounded-pill font-black text-[10px] uppercase tracking-widest shadow-lg shadow-orange-500/30 flex items-center justify-center gap-2">
+                  <Camera className="w-3.5 h-3.5" />
+                  Thêm vào album
+                </button>
+              </div>
+            </div>
+
+            {/* Gallery area — bg-white, sticky tabs */}
+            <div className="flex-1 flex flex-col bg-white overflow-hidden">
+
+              {/* Occasion tabs — mirrors GuestGalleryView: ≤3 equal-width, ≥4 scrollable */}
+              {occasions.length > 0 && (
+                <div className={cn(
+                  'border-b border-cream-200 shrink-0',
+                  occasions.length <= 3 ? 'flex' : 'flex overflow-x-auto hide-scrollbar'
+                )}>
+                  {occasions.map((occ, idx) => (
+                    <button
+                      key={idx}
+                      onClick={() => setActiveTab(idx)}
+                      className={cn(
+                        'pb-2 pt-1.5 text-[10px] font-bold transition-all whitespace-nowrap relative',
+                        occasions.length <= 3 ? 'flex-1 text-center' : 'flex-shrink-0 px-3',
+                        activeTab === idx ? 'text-orange-500' : 'text-warm-600'
+                      )}
+                    >
+                      {occ}
+                      {activeTab === idx && (
+                        <div className="absolute bottom-[-1px] left-0 right-0 h-0.5 bg-orange-500 rounded-t-full" />
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Gallery: real photos grid or empty state */}
+              <div className="flex-1 overflow-y-auto hide-scrollbar">
+                {photos.length > 0 ? (
+                  <div className="grid grid-cols-2 gap-0.5 p-0.5">
+                    {photos.slice(0, 6).map((url, i) => (
+                      <div key={i} className="aspect-square overflow-hidden bg-cream-100">
+                        <img
+                          src={url}
+                          alt=""
+                          className="w-full h-full object-cover"
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-center h-full">
+                    <p className="text-warm-400 text-[11px] font-bold italic tracking-wide text-center px-4">
+                      Hãy trở thành người đầu tiên chia sẻ!
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

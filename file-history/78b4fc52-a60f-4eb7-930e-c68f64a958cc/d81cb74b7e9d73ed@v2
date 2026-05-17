@@ -1,0 +1,55 @@
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { eventApi, CreateEventPayload } from '../../services/api/event.api';
+import toast from 'react-hot-toast';
+
+export const eventKeys = {
+  all: ['events'] as const,
+  mine: () => [...eventKeys.all, 'mine'] as const,
+  detail: (id: string) => [...eventKeys.all, id] as const,
+  stats: (id: string) => [...eventKeys.all, id, 'stats'] as const,
+};
+
+export const useMyEvents = () =>
+  useQuery({ queryKey: eventKeys.mine(), queryFn: eventApi.getMyEvents, staleTime: 30000 });
+
+export const usePublicEvent = (id: string) =>
+  useQuery({ queryKey: eventKeys.detail(id), queryFn: () => eventApi.getPublic(id), enabled: !!id, staleTime: 10000 });
+
+export const useEventByShortCode = (code: string) =>
+  useQuery({ queryKey: ['event', 'code', code], queryFn: () => eventApi.getByShortCode(code), enabled: !!code });
+
+// P1-3 fix: Dedicated single event query instead of useMyEvents().find() pattern
+export const useEventDetail = (id: string) =>
+  useQuery({
+    queryKey: eventKeys.detail(id),
+    queryFn: () => eventApi.getPublic(id),
+    enabled: !!id,
+    staleTime: 10000,
+  });
+
+export const useCreateEvent = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (d: CreateEventPayload) => eventApi.create(d),
+    onSuccess: () => { 
+      qc.invalidateQueries({ queryKey: eventKeys.mine() }); 
+      toast.success('Tạo sự kiện thành công!'); 
+    },
+    onError: () => toast.error('Tạo sự kiện thất bại.'),
+  });
+};
+
+export const useUpdateEvent = (id: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (d: Partial<CreateEventPayload>) => eventApi.update(id, d),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: eventKeys.mine() });
+      qc.invalidateQueries({ queryKey: eventKeys.detail(id) });
+    },
+    onError: (err: any) => {
+       console.error('Update failed:', err);
+       toast.error('Cập nhật thất bại.');
+    }
+  });
+};

@@ -1,0 +1,55 @@
+# Phase 1: Fix TypeScript `any` Types
+
+## Context Links
+- Audit report: `plans/reports/standards-260424-2055-code-standards-naming-audit.md`
+
+## Overview
+- **Priority:** P0
+- **Current status:** Pending
+- **Brief description:** Fix 2 remaining `any` type usages in useEvents.ts and store/index.ts
+
+## Key Insights
+- `any` types bypass TypeScript's type checking, reducing code safety
+- Both locations have proper interfaces available — we just need to use them
+
+## Requirements
+### Functional
+- `useEvents.ts:50` — Change `onError: (err: any)` to `onError: (err: Error)`
+- `store/index.ts:19` — Add proper typing for user parameter in `setAuth`
+
+### Non-functional
+- Must not change runtime behavior
+- Must compile without errors
+
+## Implementation Steps
+
+### Step 1: Fix useEvents.ts
+```
+File: src/hooks/api/useEvents.ts
+Location: Line ~50, onError callback parameter
+Change: (err: any) → (err: Error)
+```
+
+### Step 2: Fix store/index.ts
+```
+File: src/store/index.ts
+Location: Line ~19, setAuth signature
+Need to check: does AuthUser interface exist in same file?
+Action: Use AuthUser type for user parameter
+```
+
+## Todo List
+- [ ] Fix useEvents.ts onError type
+- [ ] Fix store/index.ts setAuth type
+- [ ] Run build to verify no errors
+
+## Success Criteria
+- TypeScript build passes with 0 errors
+- No `any` type remaining in these files
+- No change to runtime behavior
+
+## Risk Assessment
+- **Low risk** — type-only change, no logic modification
+
+## Next Steps
+- Phase 2: GuestsTab hook (independent)

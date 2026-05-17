@@ -1,0 +1,73 @@
+import React from 'react';
+import { Image as ImageIcon, Settings, LayoutDashboard } from 'lucide-react';
+import { cn } from '../../../../utils';
+
+export type EventDetailTab = 'overview' | 'photos' | 'settings';
+
+interface TabConfig {
+  id: EventDetailTab;
+  label: string;
+  Icon: React.FC<{ className?: string }>;
+}
+
+interface EventDetailTabsProps {
+  active: EventDetailTab;
+  onChange: (tab: EventDetailTab) => void;
+  /** Count shown next to Ảnh tab */
+  mediaCount?: number;
+}
+
+const BASE_TABS: TabConfig[] = [
+  { id: 'overview', label: 'Tổng quan',  Icon: LayoutDashboard },
+  { id: 'photos',   label: 'Ảnh',        Icon: ImageIcon },
+  { id: 'settings', label: 'Cài đặt',    Icon: Settings },
+];
+
+export function EventDetailTabs({
+  active,
+  onChange,
+  mediaCount,
+}: EventDetailTabsProps) {
+  /** Resolve badge label for each tab */
+  const getBadge = (id: EventDetailTab): string | null => {
+    if (id === 'photos' && mediaCount != null) return String(mediaCount);
+    return null;
+  };
+
+  return (
+    <div className="flex items-center gap-1 border-b border-cream-200 mb-6 overflow-x-auto hide-scrollbar">
+      {BASE_TABS.map(({ id, label, Icon }) => {
+        const isActive = active === id;
+        const badge = getBadge(id);
+
+        return (
+          <button
+            key={id}
+            onClick={() => onChange(id)}
+            className={cn(
+              'relative flex items-center gap-2 px-4 pb-3 pt-2 text-[13px] font-bold whitespace-nowrap transition-colors duration-150',
+              isActive
+                ? 'text-orange-500'
+                : 'text-warm-600 hover:text-warm-900'
+            )}
+          >
+            <Icon className="w-4 h-4" />
+            <span>{label}</span>
+
+            {/* Count / pending badge */}
+            {badge && (
+              <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1.5 rounded-pill text-[10px] font-black bg-cream-200 text-warm-600">
+                {badge}
+              </span>
+            )}
+
+            {/* Active underline */}
+            {isActive && (
+              <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-orange-500 rounded-full" />
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}

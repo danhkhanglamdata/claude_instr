@@ -1,0 +1,95 @@
+import React, { Suspense, lazy } from 'react';
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { Toaster } from 'react-hot-toast';
+import Landing from '../features/landing/LandingPage';
+import LoginPage from '../features/auth/pages/LoginPage';
+import RegisterPage from '../features/auth/pages/RegisterPage';
+import EventPublicPage from '../features/events/pages/guest/EventPublicPage';
+import { useAuthStore } from '../store';
+
+// Lazy-loaded host pages
+const DashboardPage = lazy(() => import('../features/events/pages/host/DashboardPage'));
+const EventDetailPage = lazy(() => import('../features/events/pages/host/EventDetailPage'));
+const EventNewPage = lazy(() => import('../features/events/pages/host/EventNewPage'));
+const EventSetupPage = lazy(() => import('../features/events/pages/host/EventSetupPage'));
+const EventModerationPage = lazy(() => import('../features/events/pages/host/EventModerationPage'));
+const EventLiveshowPage = lazy(() => import('../features/events/pages/host/EventLiveshowPage'));
+const PaymentPage = lazy(() => import('../features/payment/pages/PaymentPage'));
+const BlogPage = lazy(() => import('../features/blog/pages/BlogPage'));
+
+// Inline skeleton fallbacks
+const PageSkeletonHost = () => (
+  <div className="min-h-screen bg-cream-50 animate-pulse" />
+);
+const PageSkeletonPublic = () => (
+  <div className="min-h-screen bg-cream-50 animate-pulse" />
+);
+
+const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
+  const isAuthenticated = useAuthStore(state => state.isAuthenticated);
+  return isAuthenticated ? <>{children}</> : <Navigate to="/login" />;
+};
+
+export default function App() {
+  return (
+    <Router>
+      <Toaster position="top-right" />
+      <Routes>
+        {/* Public Routes */}
+        <Route path="/" element={<Landing />} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/register" element={<RegisterPage />} />
+        <Route path="/e/:code" element={<EventPublicPage />} />
+        <Route path="/pricing" element={<PaymentPage />} />
+        <Route path="/blog" element={<BlogPage />} />
+
+        {/* Protected Host Routes */}
+        <Route path="/dashboard" element={
+          <Suspense fallback={<PageSkeletonHost />}>
+            <ProtectedRoute>
+              <DashboardPage />
+            </ProtectedRoute>
+          </Suspense>
+        } />
+        <Route path="/events/new" element={
+          <Suspense fallback={<PageSkeletonHost />}>
+            <ProtectedRoute>
+              <EventNewPage />
+            </ProtectedRoute>
+          </Suspense>
+        } />
+        <Route path="/events/:id" element={
+          <Suspense fallback={<PageSkeletonHost />}>
+            <ProtectedRoute>
+              <EventDetailPage />
+            </ProtectedRoute>
+          </Suspense>
+        } />
+        <Route path="/events/:id/setup" element={
+          <Suspense fallback={<PageSkeletonHost />}>
+            <ProtectedRoute>
+              <EventSetupPage />
+            </ProtectedRoute>
+          </Suspense>
+        } />
+        <Route path="/events/:id/moderation" element={
+          <Suspense fallback={<PageSkeletonHost />}>
+            <ProtectedRoute>
+              <EventModerationPage />
+            </ProtectedRoute>
+          </Suspense>
+        } />
+        <Route path="/liveshow/:id" element={
+          <Suspense fallback={<PageSkeletonHost />}>
+            <ProtectedRoute>
+              <EventLiveshowPage />
+            </ProtectedRoute>
+          </Suspense>
+        } />
+        
+        {/* Fallback */}
+        <Route path="*" element={<Navigate to="/" />} />
+      </Routes>
+    </Router>
+  );
+}

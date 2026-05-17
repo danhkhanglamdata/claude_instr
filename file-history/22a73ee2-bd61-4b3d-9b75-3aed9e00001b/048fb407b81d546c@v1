@@ -1,0 +1,47 @@
+import React from 'react';
+import { useParams, Navigate } from 'react-router-dom';
+import { useMyEvents } from '../../../../hooks/api/useEvents';
+import { LiveSlideshow } from '../../components/LiveSlideshow';
+import { Loader2 } from 'lucide-react';
+
+export default function EventLiveshow() {
+  const { id } = useParams();
+  const { data, isLoading } = useMyEvents();
+  const events = data?.events || [];
+  const event = events.find(e => e.id === id || e.slug === id) || events[0];
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center">
+        <Loader2 className="w-10 h-10 text-primary animate-spin" />
+      </div>
+    );
+  }
+
+  if (!event) {
+    return <Navigate to="/dashboard" />;
+  }
+
+  return (
+    <div className="fixed inset-0 bg-[#0a0a0a] z-[9999]">
+      <LiveSlideshow 
+        isStandalone={true}
+        eventTitle={event.title}
+        qrCodeUrl={event.qr_code_url || `https://api.qrserver.com/v1/create-qr-code/?size=400x400&data=${window.location.origin}/e/${event.qr_short_code}`}
+        initialMedia={mockMedia.map(m => ({
+          id: m.id,
+          type: 'image',
+          url: m.r2_url,
+          author: m.display_name || 'Khách mời',
+          timestamp: new Date(m.uploaded_at)
+        }))}
+        hideSideImages={event.settings.hide_side_images_on_liveshow}
+        showQrCode={event.settings.show_qr_on_liveshow}
+        isTickerEnabled={event.settings.is_ticker_enabled}
+        tickerTexts={event.settings.ticker_texts}
+        layout={event.settings.liveshow_style}
+        slideSpeed={event.settings.liveshow_speed}
+      />
+    </div>
+  );
+}
